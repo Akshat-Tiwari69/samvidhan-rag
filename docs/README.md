@@ -1,0 +1,20 @@
+# samvidhan-rag docs
+
+| Doc | What it is | Status |
+|---|---|---|
+| [Design](superpowers/specs/2026-12-07-samvidhan-rag-design.md) | What we're building and why: users, scope, staged releases v1.0–v1.3, roadmap, answer contract, data model, retrieval, eval | rev 4, approved 2026-12-07 |
+| [v1.0 build plan](superpowers/plans/2026-12-07-samvidhan-rag-v1.0-plan.md) | Task-by-task plan for v1.0 (Constitution skeleton), built with Codex | rev E, agreed by Claude and Codex 2026-12-07 |
+| [Design reviews](reviews/2026-12-07-codex-design-reviews.md) | Codex's two earlier reviews and what was accepted or rejected | closed |
+| [Plan debate](reviews/2026-12-07-codex-plan-debate.md) | Round-by-round Claude–Codex argument over the v1.0 plan | closed: AGREE after 5 rounds |
+| [Model probe](model-probe.md) | Task 1: what Ollama and the models actually do (limits, errors, speed), with [raw results](model-probe-results.json) | all 10 checks pass, 2026-12-08 |
+| [Task 1 review](reviews/2026-12-08-codex-task1-review.md) | Codex's review of Task 1 and the fixes | closed: AGREE after 2 rounds |
+
+## Release map
+
+1. **v1.0:** Constitution skeleton: exception-aware answers in the browser, plus the eval (this plan)
+2. **v1.1:** Consumer Protection Act, Legal Services Authorities Act, government how-to guides (PAN, Aadhaar update, consumer complaint)
+3. **v1.2:** BNS + BNSS criminal workflow (arrest, FIR, bail), with date and status checks
+4. **v1.3:** Senior Citizens Act (one state first)
+5. Then: deploy on Modal L4 → judgments → document upload → Hindi and voice
+
+Each release after v1.0 gets its own plan in `superpowers/plans/`, following the design's recipe for adding a source.

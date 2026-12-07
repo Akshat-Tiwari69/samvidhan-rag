@@ -1,0 +1,8 @@
+/target
+data/*.pdf
+data/index.json
+eval/results*.json
+eval/sheet*.json
+eval/audit-*.json
+!eval/audit-grades-*.json
+probe-results.json

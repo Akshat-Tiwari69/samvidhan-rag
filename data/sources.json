@@ -1,0 +1,15 @@
+[
+  {
+    "id": "coi",
+    "title": "The Constitution of India",
+    "url": "https://www.legislative.gov.in/static/uploads/2025/07/88cca69e868e50b217f855be2fb8bdba.pdf",
+    "sha256": "de49fa4d3ca5c01c394c8b62ced37c6ec866c32d938998966ed900806062fa2d",
+    "edition_date": "2026-05-01",
+    "coverage": "Full text as on 1st May, 2026, incorporating all amendments up to the Constitution (One Hundred and Sixth Amendment) Act, 2023, with amendment footnotes. English text of the Legislative Department's sixth pocket-size diglot edition.",
+    "kind": "law",
+    "exclusions": [
+      "pp. 1-31: front matter (preface, list of abbreviations, contents)",
+      "pp. 382-402: Appendices I-III (Constitution (One Hundredth Amendment) Act, 2015; Constitution (Application to Jammu and Kashmir) Order, 2019; declaration under article 370(3))"
+    ]
+  }
+]
