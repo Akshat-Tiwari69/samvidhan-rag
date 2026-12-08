@@ -347,16 +347,19 @@ pub struct Retrieval { pub ranking: Vec<Hit> /* full unit ranking, best first */
 pub fn resolve_mentions(question: &str, index: &Index) -> Vec<String>; // canonical SUBSTANTIVE addrs: "Article 19" → all non-heading units under coi/art19; "art. 19(2)" → coi/art19/cl2; "art 21A" → coi/art21A
 pub fn rule_anchors(addr: &str, index: &Index, links: &[Link]) -> Vec<String>; // a qualifier (Local kind, or a Link.from) → ALL rules it qualifies (parent for Local; every Link.to); a rule → [itself]
 pub fn lead_in(addr: &str, index: &Index) -> String; // ancestor chain: "Art. 19 — <title>. <cl1 lead-in>"; empty if none
-pub fn build_group(anchors: &[String], requested: Option<&str>, index: &Index, links: &[Link], expanded: bool, via: Via, score: Option<f32>) -> Group;
-// members: anchors (Rule) + requested (Requested, if not already an anchor) + Local children of anchors + (expanded) Linked qualifiers of anchors; no duplicates
+pub fn build_group(anchors: &[String], requested: &[String], retrieved: &[String], index: &Index, links: &[Link], expanded: bool, via: Via, score: Option<f32>) -> Group;
+// members, same order in both modes: anchors (Rule) + their Local children, then `requested` (clauses the user named → Requested),
+// then `retrieved` (qualifiers the search itself found → Linked, so Flat keeps them), then (expanded only) links.json qualifiers nothing retrieved; no duplicates
+pub fn candidate_groups(question: &str, ranking: &[Hit], index: &Index, links: &[Link], expanded: bool) -> Vec<Group>; // the pure part of `retrieve`
 pub fn render_excerpt(n: usize, member: &Member, index: &Index) -> String; // the exact block format in Task 5; a qualifier's tag names the labels of `member.qualifies` only
 pub fn estimate_tokens(s: &str) -> usize; // ceil(chars/3)
-pub fn pack(groups: &[Group], skip: &[usize], index: &Index, fixed_tokens: usize) -> (Vec<Excerpt>, Vec<(String, Lost)>); // whole groups only; groups in `skip` are Lost::Retry; non-fitting groups Lost::Budget; numbering from 1 in send order
+pub fn pack(groups: &[Group], skip: &[usize], index: &Index, fixed_tokens: usize) -> (Vec<Excerpt>, Vec<(String, Lost)>); // whole groups only, numbered from 1 in send order; a unit already sent isn't re-sent, but its qualifier tag widens to the later group's anchors;
+// non-fitting groups Lost::Budget; a group in `skip` is Lost::Retry and ends packing (a retry never backfills); `lost` is one entry per unit, never a sent unit, Retry over Budget
 pub async fn retrieve(index: &Index, links: &[Link], llm: &Llm, question: &str, expanded: bool, fixed_tokens: usize) -> anyhow::Result<Retrieval>; // first packing
 ```
 - Order: mention groups first, then search groups by score.
   - A mentioned qualifier becomes `Requested` in a group anchored at all of its `rule_anchors`.
-  - Search hits are mapped to `rule_anchors` and de-duplicated by anchor set.
+  - Search hits are mapped to `rule_anchors` and de-duplicated by anchor set. A hit whose anchor set already has a group (mention or search) joins it as `retrieved`. `TOP_K` caps distinct search groups.
   - A `heading` hit is title-only and can't support an answer: map it to its substantive child units, or drop it, before the candidate cap.
   - **Coverage candidates:** the `COVERAGE_CANDIDATES = 3` best-scoring coverage units are always candidate groups, one unit each (role `Rule`), placed after the mention and search groups and skipped if already present. They pack like any group, so the budget can still drop them. This way a not-covered question can be routed even when law units outrank every coverage note (C3, `docs/coverage-routing-probe.md`).
 - **The experimental difference between Flat and Expanded is only `Linked` members.** Local qualifications and explicitly requested clauses travel in both modes.
@@ -381,6 +384,7 @@ pub async fn retrieve(index: &Index, links: &[Link], llm: &Llm, question: &str, 
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** `cargo test retrieve`, then the ignored test. Expected: PASS.
 - [ ] **Step 5:** Commit with the message `feat: grouped exception-aware retrieval`.
+- Done 2026-12-08: Codex AGREE after 3 rounds ([review](../../reviews/2026-12-08-codex-task4-review.md)); the interface changes above came from it.
 
 ### Task 5: Structured answers with C3 enforcement (`ask`)
 
@@ -577,6 +581,7 @@ pub async fn serve(state: Arc<AppState>, port: u16) -> anyhow::Result<()>;
 - [ ] **Step 2:** The converter emits canonical clause-level `Unit`s: `heading` containers, operative lead-ins, and provisos, explanations and exceptions as child units of the matching `kind`. Schedules split at entry or row level as `table_row`. No unit is over `MAX_UNIT_CHARS`; larger ones are split at structural boundaries. Contents and appendices never become units.
 - [ ] **Step 3: Add `full_corpus_shape`:**
   - Preamble and Arts. `1, 14, 19, 21, 21A, 22, 32, 51A, 243ZT, 300A, 370, 395` exist.
+  - Article IDs keep the PDF's spelling, hyphens included (e.g. `coi/art243Z-I`), because `resolve_mentions` looks up the exact ID with no prefix fallback.
   - There are 12 Schedules.
   - Addresses are unique, parents exist and sources resolve.
   - Articles 12–35 have the Part III value.

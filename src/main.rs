@@ -9,6 +9,8 @@ mod index;
 #[allow(dead_code)]
 mod llm;
 #[allow(dead_code)]
+mod retrieve;
+#[allow(dead_code)]
 mod source;
 
 /// Free legal information assistant for India: retrieves the rule and its exceptions, with sources.
