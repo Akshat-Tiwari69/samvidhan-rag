@@ -27,12 +27,8 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Build the vector index from the source units
-    Index {
-        /// Units file; defaults to data/constitution.json, or data/seed.json until that exists.
-        /// data/coverage.json is always included.
-        #[arg(long)]
-        units: Option<PathBuf>,
-    },
+    /// (data/constitution.json + data/coverage.json, with data/status.json; seed.json is a test fixture only)
+    Index,
     /// Ask one question on the command line
     Ask {
         question: String,
@@ -52,25 +48,17 @@ enum Command {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
-        Command::Index { units } => run_index(units).await,
+        Command::Index => run_index().await,
         Command::Ask { question, mode } => run_ask(&question, &mode).await,
         Command::Serve { port } => run_serve(port).await,
         Command::Eval => anyhow::bail!("`eval` arrives in Task 8"),
     }
 }
 
-async fn run_index(units: Option<PathBuf>) -> anyhow::Result<()> {
+async fn run_index() -> anyhow::Result<()> {
     let started = Instant::now();
-    let units_path = units.unwrap_or_else(|| {
-        let full = PathBuf::from("data/constitution.json");
-        if full.exists() {
-            full
-        } else {
-            PathBuf::from("data/seed.json")
-        }
-    });
     let sources = source::load_sources(Path::new("data/sources.json"))?;
-    let units = source::load_units(&[&units_path, Path::new("data/coverage.json")], &sources)?;
+    let units = source::load_corpus(Path::new("data"), &sources)?;
     source::load_links(Path::new("data/links.json"), &units)?; // fail before embedding, not after
     let segs: Vec<String> = units.iter().flat_map(source::segments).collect();
     let longest = segs.iter().map(|s| s.chars().count()).max().unwrap_or(0);
@@ -80,8 +68,7 @@ async fn run_index(units: Option<PathBuf>) -> anyhow::Result<()> {
     let out = index_path();
     idx.save(&out)?;
     println!(
-        "Indexed {unit_count} units from {} + data/coverage.json: {} segments, longest {longest} chars, embedded with {} in {:.1} s. Saved to {}.",
-        units_path.display(),
+        "Indexed {unit_count} units from data/constitution.json + data/coverage.json: {} segments, longest {longest} chars, embedded with {} in {:.1} s. Saved to {}.",
         segs.len(),
         llm.embed_model(),
         started.elapsed().as_secs_f64(),
@@ -98,6 +85,7 @@ async fn run_serve(port: u16) -> anyhow::Result<()> {
     let llm = llm::Llm::from_env()?;
     let sources = source::load_sources(Path::new("data/sources.json"))?;
     let index = index::Index::load(&index_path(), llm.embed_model())?;
+    index.ensure_current(&source::load_corpus(Path::new("data"), &sources)?)?;
     answer::check_sources(&index, &sources)?;
     let links = source::load_links(Path::new("data/links.json"), &index.units)?;
     let help = web::load_help(Path::new("data/help.json"))?;
@@ -115,6 +103,7 @@ async fn run_ask(question: &str, mode: &str) -> anyhow::Result<()> {
     let llm = llm::Llm::from_env()?;
     let sources = source::load_sources(Path::new("data/sources.json"))?;
     let idx = index::Index::load(&index_path(), llm.embed_model())?;
+    idx.ensure_current(&source::load_corpus(Path::new("data"), &sources)?)?;
     answer::check_sources(&idx, &sources)?;
     let links = source::load_links(Path::new("data/links.json"), &idx.units)?;
     let mode = if mode == "flat" {

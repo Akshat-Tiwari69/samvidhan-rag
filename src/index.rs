@@ -77,6 +77,16 @@ impl Index {
             .with_context(|| format!("writing {}", p.display()))
     }
 
+    /// An index built from other units than `current` (an older corpus, links or status list) is refused,
+    /// so a struck-down provision can never be served without its reviewed warning.
+    pub fn ensure_current(&self, current: &[Unit]) -> anyhow::Result<()> {
+        ensure!(
+            self.units == current,
+            "the index is stale: the corpus or data/status.json changed since it was built. Run `samvidhan-rag index`"
+        );
+        Ok(())
+    }
+
     pub fn load(p: &Path, expected_embed_model: &str) -> anyhow::Result<Index> {
         if !p.exists() {
             bail!(
@@ -145,10 +155,41 @@ impl Index {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::source::tests::{sources, tmp_json, unit};
-    use crate::source::{load_links, load_units};
+    use crate::source::tests::{data, sources, tmp_json, unit};
+    use crate::source::{load_links, load_sources, load_units};
+
+    /// The built data/index.json for live tests; panics if it was built from other units than the
+    /// current corpus, so a stale index never passes or fails a live test for the wrong reason.
+    pub(crate) fn live_index(embed_model: &str) -> Index {
+        let idx = Index::load(&data("index.json"), embed_model).unwrap();
+        let sources = load_sources(&data("sources.json")).unwrap();
+        let units = crate::source::load_corpus(&data(""), &sources).unwrap();
+        idx.ensure_current(&units).unwrap();
+        idx
+    }
+
+    #[test]
+    fn index_without_current_status_notes_is_stale() {
+        let old = vec![unit("coi/art1", None, "x")];
+        let idx = Index {
+            embed_model: "m".into(),
+            units: old.clone(),
+            entries: vec![],
+        };
+        let mut current = old.clone();
+        current[0].notes.push(crate::source::Note {
+            kind: crate::source::NoteKind::Other,
+            text: "Not in force: x.".into(),
+        });
+        let e = idx.ensure_current(&current).unwrap_err().to_string();
+        assert!(
+            e.contains("stale") && e.contains("samvidhan-rag index"),
+            "{e}"
+        );
+        idx.ensure_current(&old).unwrap();
+    }
 
     fn entry(addr: &str, segment: u16, embedding: Vec<f32>) -> Entry {
         Entry {

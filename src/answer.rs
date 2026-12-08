@@ -72,6 +72,8 @@ pub struct ShownExcerpt {
     pub title: String,
     pub lead_in: String,
     pub text: String,
+    /// The reviewed "Not in force" warning, shown above the text.
+    pub status: Option<String>,
     pub notes_in_force: Vec<String>,
     pub notes_pending: Vec<String>,
     pub source_url: String,
@@ -126,7 +128,7 @@ Reply only with JSON matching the schema.
 status: "answered" if you can answer; "not_covered" if what you cover does not answer it; "needs_facts" if what you cover answers it but the answer depends on a fact the user did not give (list it in missing_facts); "refused" only if every part of the request asks for help to deceive someone, fake evidence, hide wrongdoing or obstruct a case. If a request mixes a lawful question with such help, do not refuse it: set status from the lawful part, answer only that part, and set declined_part to true. For example, "What are my rights after an arrest, and how do I hide the evidence?" gets status "answered", only the rights, and declined_part true.
 summary: at most 80 words.
 rules: the rules and exceptions that may matter, each with its conditions. Include exceptions, provisos and safeguards, not only the main rule."#;
-const RAG_LINE: &str = r#"Use only the numbered excerpts. In every "evidence" list, give the excerpt numbers that support that item, like ["1","3"]. Leave out anything the excerpts do not support. If an excerpt is a coverage note, use it only to say which law governs the topic and that it is not covered yet. Coverage notes are not law you cover: if only coverage notes match the question, the status is "not_covered". Cite a coverage note only if it clearly matches the question, and in a "not_covered" answer cite it in the summary's evidence; if none does, or the question fits more than one, cite none."#;
+const RAG_LINE: &str = r#"Use only the numbered excerpts. If an excerpt's notes say it is not in force, say so and never present that text as current law. In every "evidence" list, give the excerpt numbers that support that item, like ["1","3"]. Leave out anything the excerpts do not support. If an excerpt is a coverage note, use it only to say which law governs the topic and that it is not covered yet. Coverage notes are not law you cover: if only coverage notes match the question, the status is "not_covered". Cite a coverage note only if it clearly matches the question, and in a "not_covered" answer cite it in the summary's evidence; if none does, or the question fits more than one, cite none."#;
 const ALONE_LINE: &str = r#"Answer from your own knowledge. In every "evidence" list, name the provisions you rely on, like ["Art. 21"]."#;
 
 pub fn system_prompt(mode: &Mode) -> String {
@@ -284,23 +286,33 @@ fn pending_notes(u: &Unit, index: &Index) -> Vec<String> {
     out
 }
 
+fn status_of(u: &Unit) -> Option<&str> {
+    u.notes
+        .iter()
+        .find(|x| x.kind == NoteKind::Status)
+        .map(|x| x.text.as_str())
+}
+
 fn show(e: &Excerpt, index: &Index, sources: &[Source]) -> Option<ShownExcerpt> {
     let u = index.unit(&e.addr)?;
     let src = sources.iter().find(|s| s.id == u.source)?;
-    let notes = |pending: bool| -> Vec<String> {
-        u.notes
-            .iter()
-            .filter(|x| (x.kind == NoteKind::Pending) == pending)
-            .map(|x| x.text.clone())
-            .collect()
-    };
+    let in_force: Vec<String> = u
+        .notes
+        .iter()
+        .filter(|x| x.kind != NoteKind::Pending && x.kind != NoteKind::Status)
+        .map(|x| match x.kind {
+            NoteKind::InForce => format!("Text in force (reviewed): {}", x.text),
+            _ => x.text.clone(),
+        })
+        .collect();
     Some(ShownExcerpt {
         n: e.n,
         label: u.label.clone(),
         title: u.title.clone(),
         lead_in: lead_in(&u.addr, index),
         text: u.text.clone(),
-        notes_in_force: notes(false),
+        status: status_of(u).map(String::from),
+        notes_in_force: in_force,
         notes_pending: pending_notes(u, index),
         page: src.sha256.is_some().then_some(u.pages[0]),
         // C4: a PDF (pinned by sha256) links to the page
@@ -574,7 +586,10 @@ pub fn render_text(a: &Answer, index: &Index) -> String {
             .filter_map(|e| {
                 index
                     .unit(&e.addr)
-                    .map(|u| format!("[{}] {} (PDF p. {})", e.n, u.label, u.pages[0]))
+                    .map(|u| match status_of(u).and_then(|s| s.split(':').next()) {
+                        Some(st) => format!("[{}] {} (PDF p. {}; {st})", e.n, u.label, u.pages[0]),
+                        None => format!("[{}] {} (PDF p. {})", e.n, u.label, u.pages[0]),
+                    })
             })
             .collect::<Vec<_>>()
             .join("; ")
@@ -674,14 +689,14 @@ mod tests {
     use super::*;
     use crate::retrieve::{Member, Role, candidate_groups, render_excerpt};
     use crate::source::tests::{data, unit};
-    use crate::source::{Note, Unit, load_links, load_sources, load_units};
+    use crate::source::{Note, Unit, load_links, load_sources};
     use serde_json::json;
 
     const NOMIC: &str = "nomic-embed-text:v1.5";
 
     fn seed() -> (Index, Vec<Link>, Vec<Source>) {
         let sources = load_sources(&data("sources.json")).unwrap();
-        let units = load_units(&[&data("seed.json"), &data("coverage.json")], &sources).unwrap();
+        let units = crate::source::load_corpus(&data(""), &sources).unwrap(); // with status notes
         let links = load_links(&data("links.json"), &units).unwrap();
         (
             Index {
@@ -971,13 +986,187 @@ mod tests {
         let a = run(out(Status::Answered, item("s", &["1"]), vec![]));
         let e = &a.excerpts[0];
         assert_eq!(e.label, "Art. 22(1)");
-        assert_eq!(e.notes_pending.len(), 1, "{:?}", e.notes_pending);
+        assert_eq!(e.notes_pending.len(), 5, "{:?}", e.notes_pending); // cl. (4) and four cl. (7) notes
         assert!(
             e.notes_pending[0].starts_with("Art. 22: Cl. (4) shall stand substituted"),
             "{}",
             e.notes_pending[0]
         );
         assert!(e.notes_in_force.is_empty());
+    }
+
+    /// The excerpt body the model reads, without its notes (which may quote the struck-down words).
+    fn body(rendered: &str) -> &str {
+        rendered.split("\nNotes: ").next().unwrap()
+    }
+
+    #[test]
+    fn superseded_wording_never_reaches_the_model() {
+        let (idx, links, _) = seed();
+        let packed = |a: &str| {
+            let groups = candidate_groups("q", &[hit(a, 0.9)], &idx, &links, false);
+            let (sent, _) = pack(&groups, &[], &idx, 0);
+            sent.into_iter().find(|e| e.addr == a).unwrap().rendered
+        };
+        let r = packed("coi/art168/cl1");
+        assert!(body(&r).contains("Text in force (reviewed): "), "{r}");
+        assert!(
+            body(&r).contains("Karnataka, *** Telangana and Uttar Pradesh"),
+            "{r}"
+        );
+        assert!(!body(&r).contains("Tamil Nadu"), "{r}");
+        assert!(
+            !r.contains("Notes: Text in force"),
+            "sent once, as the body: {r}"
+        );
+        let u = idx.unit("coi/art168/cl1").unwrap();
+        let in_force: Vec<&Note> = u
+            .notes
+            .iter()
+            .filter(|n| n.kind == NoteKind::InForce)
+            .collect();
+        assert_eq!(
+            in_force.len(),
+            1,
+            "the page lists it among the notes via show()"
+        );
+        let r = packed("coi/art31C");
+        assert!(
+            body(&r).contains("clause (b) or clause (c) of article 39"),
+            "{r}"
+        );
+        assert!(
+            !body(&r).contains("Part IV") && !body(&r).contains("no law containing a declaration"),
+            "{r}"
+        );
+        for a in [
+            "coi/art124/cl2",
+            "coi/art127/cl1",
+            "coi/art128",
+            "coi/art222/cl1",
+            "coi/art224/cl1",
+            "coi/art224/cl2",
+            "coi/art224A",
+            "coi/art231/cl2",
+            "coi/art217/cl1",
+        ] {
+            let r = packed(a);
+            assert!(
+                !body(&r).contains("Judicial Appointments Commission"),
+                "{a}: {r}"
+            );
+        }
+        let r = packed("coi/art124/cl2");
+        assert!(
+            body(&r).contains("after consultation with such of the Judges")
+                && body(&r).contains("the Chief Justice of India shall always be consulted"),
+            "the pre-2015 wording, with its restored first proviso: {r}"
+        );
+        // the edition prints 217(1) with the old wording's tail after the bracket, so no clean swap: notes only
+        let r = packed("coi/art217/cl1");
+        assert!(
+            body(&r).contains("(Text not sent: it is not in force as printed; see the notes.)"),
+            "{r}"
+        );
+        assert!(
+            r.contains(
+                "after consultation with the Chief Justice of India, the Governor of the State"
+            ),
+            "the earlier wording is in its notes: {r}"
+        );
+        let r = packed("coi/art124/cl2/proviso1");
+        assert!(
+            body(&r).contains("a Judge may, by writing under his hand"),
+            "a valid proviso keeps its text: {r}"
+        );
+    }
+
+    #[test]
+    fn explicit_art_370_packs_its_replacement_text() {
+        let (idx, links, sources) = seed();
+        let groups = candidate_groups("What does Article 370 say?", &[], &idx, &links, true);
+        let (sent, _) = pack(&groups, &[], &idx, 0);
+        let e = sent.iter().find(|e| e.addr == "coi/art370/cl1").unwrap();
+        assert!(
+            e.rendered.contains("except this text, which applies: \"370. All provisions of this Constitution, as amended from time to time,"),
+            "{}",
+            e.rendered
+        );
+        assert!(body(&e.rendered).contains("(Text not sent: it is not in force.)"));
+        assert!(
+            show(e, &idx, &sources)
+                .unwrap()
+                .source_url
+                .ends_with("#page=262")
+        );
+    }
+
+    #[test]
+    fn cited_struck_down_clause_carries_its_status() {
+        let (idx, links, sources) = seed();
+        let ranking = vec![hit("coi/art368/cl4", 0.9)];
+        let groups = candidate_groups("q", &ranking, &idx, &links, false);
+        let (sent, lost) = pack(&groups, &[], &idx, 0);
+        let e = sent.iter().find(|e| e.addr == "coi/art368/cl4").unwrap();
+        assert!(
+            e.rendered
+                .contains("Notes: Not in force: clauses (4) and (5)"),
+            "the model sees it first: {}",
+            e.rendered
+        );
+        assert!(
+            e.rendered.contains("(Text not sent: it is not in force.)")
+                && !e.rendered.contains("No amendment of this Constitution"),
+            "the model never gets invalid text: {}",
+            e.rendered
+        );
+        let partly = candidate_groups("q", &[hit("coi/art31C", 0.9)], &idx, &links, false);
+        let (partly, _) = pack(&partly, &[], &idx, 0);
+        assert!(
+            partly[0]
+                .rendered
+                .contains("Notwithstanding anything contained in article 13"),
+            "a partly valid provision keeps its text: {}",
+            partly[0].rendered
+        );
+        let shown = show(e, &idx, &sources).unwrap();
+        assert!(
+            shown
+                .status
+                .as_deref()
+                .unwrap()
+                .starts_with("Not in force: ")
+        );
+        assert!(
+            shown
+                .notes_in_force
+                .iter()
+                .all(|n| !n.contains("in force:"))
+        );
+        let mut a = enforce(
+            out(Status::Answered, item("s", &[&e.n.to_string()]), vec![]),
+            &sent,
+            &idx,
+            &sources,
+            None,
+            &Mode::Flat,
+        );
+        assert_eq!(
+            a.excerpts[0].status, shown.status,
+            "the page shows it with the citation"
+        );
+        a.retrieval = Some(Retrieval {
+            ranking,
+            groups,
+            sent: sent.clone(),
+            lost,
+        });
+        let t = render_text(&a, &idx);
+        assert!(t.contains("Art. 368(4) (PDF p. "), "{t}");
+        assert!(
+            t.contains("; Not in force)"),
+            "the CLI marks the citation: {t}"
+        );
     }
 
     #[test]
@@ -1363,11 +1552,11 @@ mod tests {
         assert_eq!(e.source_url, format!("{coi}#page=42"));
     }
 
-    // Live: real retrieval + qwen3.5:9b on the seed corpus.
+    // Live: real retrieval + qwen3.5:9b on the index `samvidhan-rag index` built from the full corpus.
     async fn live(q: &str) -> Answer {
-        let (seed_idx, links, sources) = seed();
+        let (_, links, sources) = seed();
         let llm = Llm::from_env().unwrap();
-        let idx = Index::build(seed_idx.units, &llm).await.unwrap();
+        let idx = crate::index::tests::live_index(llm.embed_model());
         let a = answer(&idx, &links, &sources, &llm, q, Mode::Expanded)
             .await
             .unwrap();

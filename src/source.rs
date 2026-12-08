@@ -25,6 +25,10 @@ pub enum NoteKind {
     Amendment,
     Pending,
     Other,
+    /// From the reviewed data/status.json: the text is not (fully) in force.
+    Status,
+    /// From the reviewed data/status.json: the wording in force, sent to the model instead of the text.
+    InForce,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -213,6 +217,100 @@ pub fn load_links(path: &Path, units: &[Unit]) -> anyhow::Result<Vec<Link>> {
         );
     }
     Ok(links)
+}
+
+/// The served corpus: `constitution.json` and `coverage.json` in `dir`, with `status.json` applied.
+pub fn load_corpus(dir: &Path, sources: &[Source]) -> anyhow::Result<Vec<Unit>> {
+    let mut units = load_units(
+        &[&dir.join("constitution.json"), &dir.join("coverage.json")],
+        sources,
+    )?;
+    apply_status(&dir.join("status.json"), &mut units)?;
+    Ok(units)
+}
+
+/// A reviewed warning for provisions the edition still prints but that are not (fully) in force.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)] // a typo or stale field in reviewed data fails loudly
+struct Status {
+    addrs: Vec<String>,
+    note: String,
+    /// The reviewed wording in force, for a single partly valid unit.
+    #[serde(default)]
+    text_in_force: Option<String>,
+    reviewed: String,
+}
+
+/// Puts each `data/status.json` note first on its units. A wholly "Not in force" provision is noted on
+/// all its descendants too, so no part of it is shown or sent without the warning; a partial or
+/// "as printed" status covers only the listed unit, whose provisos stay valid.
+pub fn apply_status(path: &Path, units: &mut [Unit]) -> anyhow::Result<()> {
+    let statuses: Vec<Status> = read_json(path)?;
+    let mut noted = HashSet::new();
+    for s in &statuses {
+        ensure!(
+            [
+                "Not in force: ",
+                "Not in force as printed: ",
+                "Partly not in force: "
+            ]
+            .iter()
+            .any(|p| s.note.starts_with(p)),
+            "status note must start \"Not in force\" or \"Partly not in force\": {}",
+            s.note
+        );
+        let date = s.reviewed.as_bytes();
+        ensure!(
+            date.len() == 10
+                && s.reviewed
+                    .chars()
+                    .enumerate()
+                    .all(|(i, c)| if i == 4 || i == 7 {
+                        c == '-'
+                    } else {
+                        c.is_ascii_digit()
+                    }),
+            "status reviewed date must be YYYY-MM-DD: {}",
+            s.reviewed
+        );
+        let wholly = s.note.starts_with("Not in force: ");
+        ensure!(
+            s.text_in_force.is_none() || (!wholly && s.addrs.len() == 1),
+            "status text_in_force needs one partly valid unit: {:?}",
+            s.addrs
+        );
+        for a in &s.addrs {
+            ensure!(units.iter().any(|u| &u.addr == a), "status: no unit {a}");
+            let prefix = format!("{a}/");
+            for u in units
+                .iter_mut()
+                .filter(|u| &u.addr == a || (wholly && u.addr.starts_with(&prefix)))
+            {
+                ensure!(
+                    noted.insert(u.addr.clone()),
+                    "status: {} is noted twice",
+                    u.addr
+                );
+                u.notes.insert(
+                    0,
+                    Note {
+                        kind: NoteKind::Status,
+                        text: s.note.clone(),
+                    },
+                );
+                if let Some(t) = &s.text_in_force {
+                    u.notes.insert(
+                        1,
+                        Note {
+                            kind: NoteKind::InForce,
+                            text: t.clone(),
+                        },
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Embedding inputs for one unit: `search_document: {label} — {title}\n{chunk}`.
@@ -408,11 +506,174 @@ pub(crate) mod tests {
     #[test]
     fn real_data_loads() {
         let sources = load_sources(&data("sources.json")).unwrap();
-        let (seed, coverage) = (data("seed.json"), data("coverage.json"));
-        let units = load_units(&[&seed, &coverage], &sources).unwrap();
+        let (corpus, coverage) = (data("constitution.json"), data("coverage.json"));
+        let units = load_units(&[&corpus, &coverage], &sources).unwrap();
         assert!(units.iter().any(|u| u.addr == "coi/art19/cl1/b"));
         assert!(units.iter().filter(|u| u.kind == Kind::Coverage).count() >= 7);
-        assert_eq!(load_links(&data("links.json"), &units).unwrap().len(), 6);
+        assert_eq!(load_links(&data("links.json"), &units).unwrap().len(), 36);
+    }
+
+    #[test]
+    fn status_notes_reach_every_descendant() {
+        let sources = load_sources(&data("sources.json")).unwrap();
+        let mut units = load_units(&[&data("constitution.json")], &sources).unwrap();
+        apply_status(&data("status.json"), &mut units).unwrap();
+        let first = |a: &str| {
+            let u = units.iter().find(|u| u.addr == a).unwrap();
+            u.notes.first().map(|n| n.text.clone()).unwrap_or_default()
+        };
+        for a in [
+            "coi/art368/cl4",
+            "coi/art368/cl5",
+            "coi/art124A",
+            "coi/art124A/cl1",
+            "coi/art124C",
+            "coi/art124/cl2",
+            "coi/art217/cl1",
+            "coi/art370",
+            "coi/art370/cl1/proviso1",
+            "coi/art371D/cl5",
+            "coi/sch10/para7",
+        ] {
+            assert!(first(a).starts_with("Not in force"), "{a}: {}", first(a));
+        }
+        for a in ["coi/art31C", "coi/art168/cl1"] {
+            assert!(first(a).starts_with("Partly not in force"), "{a}");
+        }
+        // a partial or "as printed" status covers only its listed clause: these provisos are valid
+        for a in [
+            "coi/art368/cl1",
+            "coi/art124",
+            "coi/art21",
+            "coi/sch10/para6",
+            "coi/art124/cl2/proviso1",
+            "coi/art31C/proviso1",
+        ] {
+            assert!(!first(a).contains("in force"), "{a}: {}", first(a));
+        }
+    }
+
+    #[test]
+    fn status_rejects_bad_entries() {
+        let mut units = vec![
+            unit("coi/art1", None, "x"),
+            unit("coi/art1/cl1", Some("coi/art1"), "y"),
+        ];
+        let ok =
+            r#"[{"addrs": ["coi/art1"], "note": "Not in force: x.", "reviewed": "2026-12-08"}]"#;
+        for (bad, why) in [
+            (ok.replace("coi/art1\"]", "coi/art9\"]"), "no unit"),
+            (ok.replace("Not in force", "Gone"), "must start"),
+            (ok.replace("2026-12-08", "soon"), "reviewed"),
+            (
+                ok.replace("coi/art1\"]", "coi/art1\", \"coi/art1/cl1\"]"),
+                "twice",
+            ),
+            (
+                ok.replace(r#""reviewed""#, r#""text_in_force": "x", "reviewed""#),
+                "text_in_force",
+            ),
+            (
+                ok.replace(
+                    r#""Not in force: x.""#,
+                    r#""Partly not in force: x.", "text_in_force": "x""#,
+                )
+                .replace(r#"["coi/art1"]"#, r#"["coi/art1", "coi/art1/cl1"]"#),
+                "text_in_force",
+            ),
+        ] {
+            let p = tmp_json(
+                why.split(' ').next().unwrap(),
+                &serde_json::from_str::<serde_json::Value>(&bad).unwrap(),
+            );
+            let e = apply_status(&p, &mut units.clone())
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(why), "{why}: {e}");
+        }
+        let p = tmp_json(
+            "status-ok",
+            &serde_json::from_str::<serde_json::Value>(ok).unwrap(),
+        );
+        apply_status(&p, &mut units).unwrap();
+        assert_eq!(units[1].notes[0].text, "Not in force: x.");
+    }
+
+    #[test]
+    fn nested_proviso_stays_with_its_sub_clause() {
+        // The proviso to Art. 22(4)(a) sits between (a) and "; or (b)": it stays in 22(4)'s text, so it is
+        // always sent with the rule it limits (see AUDIT.md).
+        let sources = load_sources(&data("sources.json")).unwrap();
+        let units = load_units(&[&data("constitution.json")], &sources).unwrap();
+        let text = &units
+            .iter()
+            .find(|u| u.addr == "coi/art22/cl4")
+            .unwrap()
+            .text;
+        let (a, p, b) = (
+            text.find("\n(a) ").unwrap(),
+            text.find("\nProvided that nothing in this sub-clause")
+                .unwrap(),
+            text.find("; or\n(b) ").unwrap(),
+        );
+        assert!(a < p && p < b, "{text}");
+        assert!(
+            units
+                .iter()
+                .all(|u| u.parent.as_deref() != Some("coi/art22/cl4"))
+        );
+    }
+
+    #[test]
+    fn full_corpus_shape() {
+        let sources = load_sources(&data("sources.json")).unwrap();
+        // load_units checks unique addrs, parents, sources, MAX_UNIT_CHARS and header length
+        let units = load_units(
+            &[&data("constitution.json"), &data("coverage.json")],
+            &sources,
+        )
+        .unwrap();
+        let by: HashMap<&str, &Unit> = units.iter().map(|u| (u.addr.as_str(), u)).collect();
+        for a in [
+            "preamble", "art1", "art14", "art19", "art21", "art21A", "art22", "art32",
+        ] {
+            assert!(
+                by.contains_key(format!("coi/{a}").as_str()),
+                "coi/{a} missing"
+            );
+        }
+        for a in [
+            "art51A", "art243ZI", "art243ZT", "art300A", "art370", "art371-I", "art395",
+        ] {
+            assert!(
+                by.contains_key(format!("coi/{a}").as_str()),
+                "coi/{a} missing"
+            );
+        }
+        let schedules = units
+            .iter()
+            .filter(|u| u.parent.is_none() && u.addr.starts_with("coi/sch"))
+            .count();
+        assert_eq!(schedules, 12);
+        assert!(by.contains_key("coi/sch7/list1/e2A"));
+        for u in &units {
+            let num = u.addr.strip_prefix("coi/art").map(|r| {
+                let digits: String = r.chars().take_while(char::is_ascii_digit).collect();
+                digits.parse::<u32>().unwrap()
+            });
+            if num.is_some_and(|n| (12..=35).contains(&n)) {
+                assert_eq!(
+                    u.part.as_deref(),
+                    Some("Part III — Fundamental Rights"),
+                    "{}",
+                    u.addr
+                );
+            }
+        }
+        // golden: the hand-checked seed equals the converted corpus, notes and pages included
+        for s in load_units(&[&data("seed.json")], &sources).unwrap() {
+            assert_eq!(by.get(s.addr.as_str()), Some(&&s), "{}", s.addr);
+        }
     }
 
     #[test]
@@ -474,8 +735,11 @@ pub(crate) mod tests {
     #[test]
     fn segments_fit() {
         let sources = load_sources(&data("sources.json")).unwrap();
-        let mut units =
-            load_units(&[&data("seed.json"), &data("coverage.json")], &sources).unwrap();
+        let mut units = load_units(
+            &[&data("constitution.json"), &data("coverage.json")],
+            &sources,
+        )
+        .unwrap();
         let words = "liberty ".repeat(MAX_UNIT_CHARS / 8);
         units.push(unit("coi/big", None, &words));
         units.push(unit("coi/oneword", None, &"x".repeat(MAX_UNIT_CHARS)));

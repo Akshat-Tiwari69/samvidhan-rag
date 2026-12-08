@@ -184,10 +184,14 @@ mod tests {
     use axum::http::Request;
     use tower::ServiceExt;
 
-    /// The seed corpus with no embeddings and a model server that refuses every connection.
+    /// The full corpus with no embeddings and a model server that refuses every connection.
     fn state() -> Arc<AppState> {
         let sources = load_sources(&data("sources.json")).unwrap();
-        let units = load_units(&[&data("seed.json"), &data("coverage.json")], &sources).unwrap();
+        let units = load_units(
+            &[&data("constitution.json"), &data("coverage.json")],
+            &sources,
+        )
+        .unwrap();
         let links = load_links(&data("links.json"), &units).unwrap();
         Arc::new(AppState {
             index: Index {

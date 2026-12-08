@@ -106,11 +106,14 @@ function evidenceN(s) {
 function excerptControl(x) {
   const body = el("div", { class: "excerpt" });
   if (x.lead_in) body.append(el("p", { class: "muted" }, x.lead_in));
+  if (x.status) body.append(el("p", {}, el("strong", {}, x.status)));
   body.append(el("p", { class: "text" }, x.text));
   for (const n of x.notes_in_force) body.append(el("p", { class: "muted" }, n));
   for (const n of x.notes_pending) body.append(el("p", {}, el("strong", {}, "Not yet in force: "), n));
   body.append(el("p", {}, link(x.source_url, x.page ? "Official source, p. " + x.page : "Official source")));
-  return el("details", {}, el("summary", {}, x.label), body);
+  // the warning's first words ("Not in force") stay visible while the excerpt is closed
+  const summary = x.status ? x.label + " — " + x.status.split(":")[0] : x.label;
+  return el("details", {}, el("summary", {}, summary), body);
 }
 
 function item(it, excerpts) {

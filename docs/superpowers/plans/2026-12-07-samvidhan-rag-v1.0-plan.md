@@ -293,7 +293,7 @@ impl Index {
 }
 ```
 - Links, mentions and eval gold always use **canonical addresses**. Segments exist only inside the index.
-- CLI: `index [--units data/constitution.json]`. If that file doesn't exist yet, it uses `data/seed.json`. `data/coverage.json` is always included.
+- CLI: `index [--units data/constitution.json]`. If that file doesn't exist yet, it uses `data/seed.json`. `data/coverage.json` is always included. *(Retired in Task 7: `index` always builds the full corpus with `data/status.json`; `seed.json` stays as the golden test fixture.)*
 
 - [ ] **Step 1: Write `data/seed.json`** from the pinned PDF, checked word for word.
   - Clause-level units: Preamble; Art. 14; Art. 15 (1), (3), (4); Art. 19 (1)(a), (1)(b), (2), (3); Art. 21; Art. 21A; Art. 22 (1), (2), (3); Art. 31 (omitted, with its note); Art. 32 (1); Art. 51A; Art. 300A.
@@ -603,6 +603,20 @@ pub async fn serve(state: Arc<AppState>, port: u16) -> anyhow::Result<()>;
 - [ ] **Step 5:** Extend `data/links.json` with reviewed qualifier links for the eval's supported Articles (Part III restrictions; the exceptions in 15, 16, 19 and 22). Each `why` cites the clause.
 - [ ] **Step 6:** `cargo run --release -- index`. Re-run the Task 4 and 5 live tests.
 - [ ] **Step 7:** Commit with the message `feat: full audited Constitution corpus`.
+- Done 2026-12-09: the owner decided after Codex's 3 rounds and chose "fix both, then commit" ([review](../../reviews/2026-12-08-codex-task7-review.md)). Deviations and additions:
+  - PyMuPDF instead of `pdf-extract` (see `data/AUDIT.md`).
+  - Article IDs keep the edition's spelling (`coi/art243ZI`, `coi/art371-I`); `resolve_mentions` accepts either spelling of a final letter.
+  - No manual text corrections. Instead, a reviewed status layer (`data/status.json`, `apply_status`) marks text that is not in force: the model never gets struck-down wording as a rule, and the page shows the warning.
+  - `index` has no seed fallback. `ask` and `serve` refuse a stale index.
+  - 36 links.
+  - `live_protest_question` still fails and moves to Task 7b.
+
+### Task 7b: Query restatement for retrieval
+
+**Why:** "Can the government stop me from protesting?" ranks Art. 19(1)(b) 302nd on the full corpus. A prototype model restatement ranks 19(3) first, but alone it drops 22(1) for the arrest question (3rd → 190th).
+
+- [ ] Search with the original question and a model restatement; merge by address (best score); use the original query's scores for coverage routing; same in Flat and Expanded.
+- [ ] Extend `live_protest_question` to check that both the protest rule (19(1)(b) with 19(3)) and, for the arrest question, the 22(1) safeguard reach the packed prompt. Codex review, then commit.
 
 ### Task 8: Eval: dev first, then a locked held-out run
 

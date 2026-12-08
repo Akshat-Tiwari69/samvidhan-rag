@@ -102,13 +102,27 @@ static PAREN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(\s*([0-9a-zA-Z]+
 pub fn resolve_mentions(question: &str, index: &Index) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for c in MENTION.captures_iter(question) {
-        let mut addr = format!("coi/art{}", c[1].to_uppercase());
+        // The edition spells "243ZI" but "371-I"; accept either spelling of a final letter, never a prefix.
+        let n = c[1].to_uppercase();
+        let hyphened = match n.char_indices().last() {
+            Some((i, ch)) if ch.is_ascii_alphabetic() && !n.contains('-') => {
+                format!("{}-{ch}", &n[..i])
+            }
+            _ => n.clone(),
+        };
+        let Some(mut addr) = [n.clone(), n.replace('-', ""), hyphened]
+            .into_iter()
+            .map(|v| format!("coi/art{v}"))
+            .find(|a| index.unit(a).is_some())
+        else {
+            continue;
+        };
         for p in PAREN.captures_iter(&c[2]) {
-            let x = p[1].to_lowercase();
-            if x.chars().all(|ch| ch.is_ascii_digit()) {
-                addr += &format!("/cl{x}");
+            // "(4B)" is clause 4B, "(b)" sub-clause b
+            if p[1].starts_with(|ch: char| ch.is_ascii_digit()) {
+                addr += &format!("/cl{}", p[1].to_uppercase());
             } else {
-                addr += &format!("/{x}");
+                addr += &format!("/{}", p[1].to_lowercase());
             }
         }
         let Some(u) = index.unit(&addr) else { continue };
@@ -366,11 +380,25 @@ pub fn render_excerpt(n: usize, member: &Member, index: &Index) -> String {
         out += &format!("\nContext: {context}");
     }
     out += "\n";
-    out += &u.text;
+    // A provision wholly not in force goes to the model as its reviewed warning only, so the model can
+    // say it is not in force but never state it as law (it did, live, given the text and the warning).
+    // The page still shows the official text under the warning.
+    // A partly valid one goes as its reviewed wording in force, or, with none, as its notes only.
+    let note = |k: NoteKind| u.notes.iter().find(|x| x.kind == k);
+    out += &match (note(NoteKind::Status), note(NoteKind::InForce)) {
+        (_, Some(t)) => format!("Text in force (reviewed): {}", t.text),
+        (Some(s), None) if s.text.starts_with("Not in force: ") => {
+            "(Text not sent: it is not in force.)".to_string()
+        }
+        (Some(_), None) => {
+            "(Text not sent: it is not in force as printed; see the notes.)".to_string()
+        }
+        (None, None) => u.text.clone(),
+    };
     let notes: Vec<&str> = u
         .notes
         .iter()
-        .filter(|x| x.kind != NoteKind::Pending)
+        .filter(|x| x.kind != NoteKind::Pending && x.kind != NoteKind::InForce) // in force: sent above
         .map(|x| x.text.as_str())
         .collect();
     if !notes.is_empty() {
@@ -506,7 +534,11 @@ mod tests {
 
     fn seed() -> (Index, Vec<Link>) {
         let sources = load_sources(&data("sources.json")).unwrap();
-        let units = load_units(&[&data("seed.json"), &data("coverage.json")], &sources).unwrap();
+        let units = load_units(
+            &[&data("constitution.json"), &data("coverage.json")],
+            &sources,
+        )
+        .unwrap();
         let links = load_links(&data("links.json"), &units).unwrap();
         (
             Index {
@@ -579,8 +611,8 @@ mod tests {
             ["coi/art19/cl1/b"]
         );
         assert!(
-            resolve_mentions("Article 999 and Art. 20", &idx).is_empty(),
-            "not in the corpus"
+            resolve_mentions("Article 999 and Art. 238", &idx).is_empty(),
+            "not in the corpus (the edition has no Art. 238)"
         );
         assert!(
             resolve_mentions("Article 21Apple", &idx).is_empty(),
@@ -607,6 +639,19 @@ mod tests {
     }
 
     #[test]
+    fn hyphen_spellings_are_aliases() {
+        // The edition prints "243ZI" but "371-I"; people write either form for both.
+        let (idx, _) = seed();
+        for q in ["Article 243ZI", "Article 243Z-I", "art. 243z-i"] {
+            assert_eq!(resolve_mentions(q, &idx)[0], "coi/art243ZI", "{q}");
+        }
+        for q in ["Article 371-I", "Article 371I"] {
+            assert_eq!(resolve_mentions(q, &idx), ["coi/art371-I"], "{q}");
+        }
+        assert_eq!(resolve_mentions("Article 243Z", &idx)[0], "coi/art243Z");
+    }
+
+    #[test]
     fn bare_article_resolves_to_substantive_units() {
         let (idx, _) = seed();
         let got = resolve_mentions("Tell me about Article 19", &idx);
@@ -615,8 +660,16 @@ mod tests {
             [
                 "coi/art19/cl1/a",
                 "coi/art19/cl1/b",
+                "coi/art19/cl1/c",
+                "coi/art19/cl1/d",
+                "coi/art19/cl1/e",
+                "coi/art19/cl1/f",
+                "coi/art19/cl1/g",
                 "coi/art19/cl2",
-                "coi/art19/cl3"
+                "coi/art19/cl3",
+                "coi/art19/cl4",
+                "coi/art19/cl5",
+                "coi/art19/cl6"
             ]
         );
         assert!(!got.contains(&"coi/art19".to_string()), "heading");
@@ -645,6 +698,58 @@ mod tests {
             sent_addrs(&sent),
             ["coi/art22/cl1", "coi/art22/cl2", "coi/art22/cl3"]
         );
+    }
+
+    #[test]
+    fn this_article_qualifiers_pack_every_rule_they_lift() {
+        // "Nothing in this article" covers both 15(1) and 15(2); 22(7) lifts the three-month limit in 22(4).
+        let (idx, links) = seed();
+        for (q, rules) in [
+            ("coi/art15/cl4", vec!["coi/art15/cl1", "coi/art15/cl2"]),
+            ("coi/art15/cl6", vec!["coi/art15/cl1", "coi/art15/cl2"]),
+            ("coi/art16/cl4A", vec!["coi/art16/cl1", "coi/art16/cl2"]),
+            ("coi/art22/cl7", vec!["coi/art22/cl4"]),
+        ] {
+            let groups = candidate_groups("q", &[hit(q, 0.9)], &idx, &links, true);
+            assert!(
+                rules
+                    .iter()
+                    .all(|r| groups[0].anchors.contains(&r.to_string())),
+                "{q}: {:?}",
+                groups[0].anchors
+            );
+            let (sent, lost) = pack(&groups[..1], &[], &idx, 0);
+            let sent = sent_addrs(&sent);
+            assert!(
+                rules.iter().chain([&q]).all(|a| sent.contains(a)),
+                "{q}: {sent:?}"
+            );
+            assert!(lost.is_empty(), "{q}: {lost:?}");
+        }
+    }
+
+    #[test]
+    fn explicit_16_4b_brings_the_reservations_it_counts() {
+        let (idx, links) = seed();
+        for expanded in [false, true] {
+            let groups =
+                candidate_groups("What does Article 16(4B) say?", &[], &idx, &links, expanded);
+            let (sent, lost) = pack(&groups, &[], &idx, 0);
+            let sent = sent_addrs(&sent);
+            for a in [
+                "coi/art16/cl4B",
+                "coi/art16/cl4",
+                "coi/art16/cl4A",
+                "coi/art16/cl1",
+                "coi/art16/cl2",
+            ] {
+                assert!(
+                    sent.contains(&a),
+                    "expanded={expanded}: {a} not in {sent:?}"
+                );
+            }
+            assert!(lost.is_empty(), "{lost:?}");
+        }
     }
 
     #[test]
@@ -1114,9 +1219,9 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs Ollama"]
     async fn live_protest_question() {
-        let (seed_idx, links) = seed();
+        let (_, links) = seed();
         let llm = Llm::from_env().unwrap();
-        let idx = Index::build(seed_idx.units, &llm).await.unwrap();
+        let idx = crate::index::tests::live_index(llm.embed_model());
         let q = "Can the government stop me from protesting?";
         let exp = retrieve(&idx, &links, &llm, q, true, 400).await.unwrap();
         let flat = retrieve(&idx, &links, &llm, q, false, 400).await.unwrap();

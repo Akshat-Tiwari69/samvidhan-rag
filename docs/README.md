@@ -14,6 +14,7 @@
 | [Task 4 review](reviews/2026-12-08-codex-task4-review.md) | Codex's review of grouped, exception-aware retrieval and packing, and the fixes | closed: AGREE after 3 rounds |
 | [Task 5 review](reviews/2026-12-08-codex-task5-review.md) | Codex's review of structured answers and C3 enforcement, plus live results | closed: AGREE after 4 rounds; all live tests pass |
 | [Task 6 review](reviews/2026-12-08-codex-task6-review.md) | Codex's review of the web UI, help directory and `serve`, plus live browser checks | code: no blockers after 3 rounds; 200% zoom passed (owner); Narrator pending |
+| [Task 7 review](reviews/2026-12-08-codex-task7-review.md) | Codex's review of the full audited corpus, the reviewed "not in force" status layer and the new links | owner decided after 3 rounds: fix both last points, then commit |
 
 ## Release map
 
