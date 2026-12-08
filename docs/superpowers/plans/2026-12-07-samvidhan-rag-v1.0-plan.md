@@ -200,7 +200,7 @@ pub struct ChatResult { pub content: String, pub prompt_tokens: u32 }
 impl std::fmt::Display for LlmError { /* exact messages below */ }
 impl std::error::Error for LlmError {} // crosses anyhow boundaries; callers downcast to find InputTooLong
 impl Llm {
-    pub fn from_env() -> Llm;
+    pub fn from_env() -> Result<Llm, LlmError>; // bad protocol or client build fails loudly
     pub fn chat_model(&self) -> &str;
     pub fn embed_model(&self) -> &str;
     pub async fn chat_json(&self, system: &str, user: &str, schema: &serde_json::Value) -> Result<ChatResult, LlmError>;

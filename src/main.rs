@@ -1,5 +1,8 @@
 use clap::{Parser, Subcommand};
 
+#[allow(dead_code)] // ponytail: drop this allow in Task 3, when `index` uses the client
+mod llm;
+
 /// Free legal information assistant for India: retrieves the rule and its exceptions, with sources.
 #[derive(Parser)]
 #[command(version)]

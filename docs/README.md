@@ -8,6 +8,7 @@
 | [Plan debate](reviews/2026-12-07-codex-plan-debate.md) | Round-by-round Claude–Codex argument over the v1.0 plan | closed: AGREE after 5 rounds |
 | [Model probe](model-probe.md) | Task 1: what Ollama and the models actually do (limits, errors, speed), with [raw results](model-probe-results.json) | all 10 checks pass, 2026-12-08 |
 | [Task 1 review](reviews/2026-12-08-codex-task1-review.md) | Codex's review of Task 1 and the fixes | closed: AGREE after 2 rounds |
+| [Task 2 review](reviews/2026-12-08-codex-task2-review.md) | Codex's review of the model client and the fixes | closed: AGREE after 3 rounds |
 
 ## Release map
 
