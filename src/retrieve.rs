@@ -6,7 +6,7 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::index::{Hit, Index};
-use crate::llm::Llm;
+use crate::llm::{Llm, LlmError};
 use crate::source::{Kind, Link, NoteKind, Unit};
 
 pub const TOP_K: usize = 5;
@@ -63,6 +63,9 @@ pub enum Lost {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Retrieval {
+    /// The model's restatement of the question, searched alongside it; None if it failed.
+    pub restated: Option<String>,
+    /// Merged search order (see `merge_rankings`); coverage notes in the original question's order.
     pub ranking: Vec<Hit>,
     pub groups: Vec<Group>,
     pub sent: Vec<Excerpt>,
@@ -506,6 +509,70 @@ pub fn pack(
 }
 
 /// First packing for a question: embed, rank every unit, build candidate groups, pack.
+const RESTATE_PROMPT: &str = "Restate the user's question as one short sentence in the formal words the Constitution of India itself would use for the right or power involved. Do not answer it.";
+const RESTATE_SCHEMA: &str =
+    r#"{"type":"object","properties":{"restated":{"type":"string"}},"required":["restated"]}"#;
+const MAX_RESTATED_CHARS: usize = 400;
+
+/// Plain questions ("stop me from protesting") rarely share words with the Constitution's ("assemble
+/// peaceably"), so the model restates them for search only. Any failure just means searching the question
+/// alone; the answer call reports a model that is down.
+async fn restate(llm: &Llm, question: &str) -> Option<String> {
+    let r = llm
+        .chat_json(RESTATE_PROMPT, question, RESTATE_SCHEMA)
+        .await
+        .ok()?;
+    let v: serde_json::Value = serde_json::from_str(&r.content).ok()?;
+    let s = v["restated"].as_str()?.trim();
+    (!s.is_empty() && s.chars().count() <= MAX_RESTATED_CHARS).then(|| s.to_string())
+}
+
+/// The question's and the restatement's rankings interleaved, keeping each address's first hit. Their
+/// cosines differ in scale (formal restatements score higher), so a max-score merge let one query bury the
+/// other's best hits (22(1) fell from 1st to 41st). Coverage notes come last, in the original question's
+/// order only: routing (C3) reads the user's own words.
+pub fn merge_rankings(original: &[Hit], restated: &[Hit], index: &Index) -> Vec<Hit> {
+    let coverage = |h: &&Hit| {
+        index
+            .unit(&h.addr)
+            .is_some_and(|u| u.kind == Kind::Coverage)
+    };
+    let a: Vec<&Hit> = original.iter().filter(|h| !coverage(h)).collect();
+    let b: Vec<&Hit> = restated.iter().filter(|h| !coverage(h)).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<Hit> = Vec::with_capacity(original.len());
+    for i in 0..a.len().max(b.len()) {
+        for h in [a.get(i), b.get(i)].into_iter().flatten() {
+            if seen.insert(h.addr.as_str()) {
+                out.push((*h).clone());
+            }
+        }
+    }
+    out.extend(original.iter().filter(|h| coverage(h)).cloned());
+    out
+}
+
+/// Embeds the question and its restatement in one batch. If that batch fails (the embedder rejects the
+/// restatement, or a vector is invalid), the question is embedded alone and the restatement dropped, so a
+/// bad restatement can never stop the answer.
+async fn embed_queries<F, Fut>(
+    question: &str,
+    restated: Option<String>,
+    embed: F,
+) -> Result<(Vec<Vec<f32>>, Option<String>), LlmError>
+where
+    F: Fn(Vec<String>) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<Vec<f32>>, LlmError>>,
+{
+    let original = format!("search_query: {question}");
+    if let Some(r) = &restated
+        && let Ok(v) = embed(vec![original.clone(), format!("search_query: {r}")]).await
+    {
+        return Ok((v, restated));
+    }
+    Ok((embed(vec![original]).await?, None))
+}
+
 pub async fn retrieve(
     index: &Index,
     links: &[Link],
@@ -514,11 +581,21 @@ pub async fn retrieve(
     expanded: bool,
     fixed_tokens: usize,
 ) -> anyhow::Result<Retrieval> {
-    let q = llm.embed(&[format!("search_query: {question}")]).await?;
-    let ranking = index.top_units(&q[0], usize::MAX)?;
+    let restated = restate(llm, question).await;
+    let (q, restated) = embed_queries(question, restated, |texts| async move {
+        llm.embed(&texts).await
+    })
+    .await?;
+    let original = index.top_units(&q[0], usize::MAX)?;
+    let ranking = match q.get(1) {
+        Some(v) => merge_rankings(&original, &index.top_units(v, usize::MAX)?, index),
+        None => original,
+    };
+    // Mentions come from the user's own words only, never from the restatement.
     let groups = candidate_groups(question, &ranking, index, links, expanded);
     let (sent, lost) = pack(&groups, &[], index, fixed_tokens);
     Ok(Retrieval {
+        restated,
         ranking,
         groups,
         sent,
@@ -750,6 +827,83 @@ mod tests {
             }
             assert!(lost.is_empty(), "{lost:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn rejected_restatement_falls_back_to_the_question_alone() {
+        let (mut idx, links) = seed();
+        idx.entries = [("coi/art22/cl1", [1.0, 0.0]), ("coi/art21", [0.0, 1.0])]
+            .into_iter()
+            .map(|(a, v)| crate::index::Entry {
+                addr: a.into(),
+                segment: 0,
+                embedding: v.to_vec(),
+            })
+            .collect();
+        // the embedder rejects any batch holding the restatement
+        let embed = |texts: Vec<String>| async move {
+            if texts.len() == 2 {
+                Err(LlmError::InputTooLong)
+            } else {
+                Ok(vec![vec![1.0, 0.0]])
+            }
+        };
+        let (q, restated) = embed_queries("q", Some("r".into()), embed).await.unwrap();
+        assert_eq!((q.len(), restated), (1, None));
+        let ranking = idx.top_units(&q[0], usize::MAX).unwrap();
+        assert_eq!(ranking[0].addr, "coi/art22/cl1", "the original ranking");
+        let (sent, _) = pack(
+            &candidate_groups("q", &ranking, &idx, &links, false),
+            &[],
+            &idx,
+            0,
+        );
+        assert!(
+            sent_addrs(&sent).contains(&"coi/art22/cl1"),
+            "and its packed excerpts"
+        );
+        // a working batch keeps both; a failing question alone is still an error
+        let ok = |texts: Vec<String>| async move { Ok(vec![vec![1.0, 0.0]; texts.len()]) };
+        let (q, restated) = embed_queries("q", Some("r".into()), ok).await.unwrap();
+        assert_eq!((q.len(), restated.as_deref()), (2, Some("r")));
+        let down =
+            |_: Vec<String>| async { Err::<Vec<Vec<f32>>, _>(LlmError::Unreachable("x".into())) };
+        assert!(embed_queries("q", Some("r".into()), down).await.is_err());
+    }
+
+    #[test]
+    fn merged_ranking_interleaves_and_keeps_original_coverage() {
+        let (idx, _) = seed();
+        let original = [
+            hit("coi/art22/cl1", 0.60),
+            hit("coverage/rent", 0.58),
+            hit("coi/art21", 0.55),
+            hit("coverage/fir", 0.50),
+            hit("coi/art14", 0.40),
+        ];
+        // the restatement's cosines run higher; a max-score merge would bury 22(1)
+        let restated = [
+            hit("coi/art19/cl1/b", 0.80),
+            hit("coverage/divorce", 0.79),
+            hit("coi/art21", 0.78),
+            hit("coi/art19/cl3", 0.77),
+        ];
+        let m = merge_rankings(&original, &restated, &idx);
+        let order: Vec<&str> = m.iter().map(|h| h.addr.as_str()).collect();
+        assert_eq!(
+            order,
+            [
+                "coi/art22/cl1",
+                "coi/art19/cl1/b",
+                "coi/art21",
+                "coi/art14",
+                "coi/art19/cl3",
+                "coverage/rent",
+                "coverage/fir",
+            ]
+        );
+        assert_eq!(m[2].score, 0.55, "a shared unit keeps its first score");
+        assert_eq!(merge_rankings(&original, &[], &idx).len(), original.len());
     }
 
     #[test]
@@ -1239,5 +1393,25 @@ mod tests {
             .expect("19(3) sent");
         assert_eq!(b.group, q3.group, "rule and its qualifier in one group");
         assert!(b.rendered.contains("All citizens shall have the right"));
+        assert!(
+            flat.sent.iter().any(|e| e.addr == "coi/art19/cl1/b"),
+            "the restatement helps Flat too"
+        );
+        // The restatement alone lost the arrest safeguard (22(1): 1st -> 41st); the merge must keep it.
+        let q = "The police arrested my son and won't tell us why. What are his rights?";
+        for expanded in [false, true] {
+            let r = retrieve(&idx, &links, &llm, q, expanded, 400)
+                .await
+                .unwrap();
+            println!(
+                "arrest, expanded={expanded}: {:?} (restated: {:?})",
+                sent_addrs(&r.sent),
+                r.restated
+            );
+            assert!(
+                r.sent.iter().any(|e| e.addr == "coi/art22/cl1"),
+                "expanded={expanded}: 22(1) sent"
+            );
+        }
     }
 }

@@ -746,6 +746,7 @@ mod tests {
         let groups = candidate_groups("q", &ranking, idx, links, false);
         let (sent, lost) = pack(&groups, skip, idx, 0);
         Retrieval {
+            restated: None,
             ranking,
             groups,
             sent,
@@ -930,6 +931,7 @@ mod tests {
         let groups = candidate_groups("q", &ranking, &idx, &links, false);
         let (sent, lost) = pack(&groups, &[], &idx, 0);
         let r = Retrieval {
+            restated: None,
             ranking,
             groups,
             sent,
@@ -1156,6 +1158,7 @@ mod tests {
             "the page shows it with the citation"
         );
         a.retrieval = Some(Retrieval {
+            restated: None,
             ranking,
             groups,
             sent: sent.clone(),
@@ -1346,6 +1349,7 @@ mod tests {
         let groups = candidate_groups("q", &ranking, idx, links, false);
         let (sent, lost) = pack(&groups, &[], idx, 0);
         Retrieval {
+            restated: None,
             ranking,
             groups,
             sent,

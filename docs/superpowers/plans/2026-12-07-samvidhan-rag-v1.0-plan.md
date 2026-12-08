@@ -342,7 +342,7 @@ pub const PROMPT_BUDGET_TOKENS: usize = 3000;
 #[derive(Clone, Debug, Serialize)] pub struct Excerpt { pub n: usize, pub addr: String, pub role: Role, pub group: usize, pub rendered: String } // `rendered` = the exact excerpt block sent to the model (header, Context line, text, in-force notes)
 #[derive(Clone, Debug, Serialize)] pub enum Lost { Budget, Retry }
 #[derive(Clone, Debug, Serialize)]
-pub struct Retrieval { pub ranking: Vec<Hit> /* full unit ranking, best first */, pub groups: Vec<Group> /* all candidate groups in order */,
+pub struct Retrieval { pub restated: Option<String> /* Task 7b: the model restatement searched alongside the question; None if it or its embedding failed */, pub ranking: Vec<Hit> /* full unit ranking, best first (Task 7b: the question's and the restatement's law hits interleaved, first hit per addr kept, then coverage notes in the original question's order and scores) */, pub groups: Vec<Group> /* all candidate groups in order */,
                        pub sent: Vec<Excerpt> /* final excerpts of the SUCCESSFUL request */, pub lost: Vec<(String, Lost)> }
 pub fn resolve_mentions(question: &str, index: &Index) -> Vec<String>; // canonical SUBSTANTIVE addrs: "Article 19" → all non-heading units under coi/art19; "art. 19(2)" → coi/art19/cl2; "art 21A" → coi/art21A
 pub fn rule_anchors(addr: &str, index: &Index, links: &[Link]) -> Vec<String>; // a qualifier (Local kind, or a Link.from) → ALL rules it qualifies (parent for Local; every Link.to); a rule → [itself]
@@ -615,8 +615,9 @@ pub async fn serve(state: Arc<AppState>, port: u16) -> anyhow::Result<()>;
 
 **Why:** "Can the government stop me from protesting?" ranks Art. 19(1)(b) 302nd on the full corpus. A prototype model restatement ranks 19(3) first, but alone it drops 22(1) for the arrest question (3rd → 190th).
 
-- [ ] Search with the original question and a model restatement; merge by address (best score); use the original query's scores for coverage routing; same in Flat and Expanded.
+- [ ] Search with the original question and a model restatement (used only as an embedding query; mentions still come from the question). Interleave the two rankings' law hits, keeping each address's first hit; append coverage notes in the original question's order and scores, for routing; same in Flat and Expanded. Not a max-score merge: restated cosines run higher, and max-merge dropped 22(1) from 1st to 41st for the arrest question. If the restatement or its embedding fails, search the question alone.
 - [ ] Extend `live_protest_question` to check that both the protest rule (19(1)(b) with 19(3)) and, for the arrest question, the 22(1) safeguard reach the packed prompt. Codex review, then commit.
+- Done 2026-12-09: Codex AGREE after 2 rounds ([review](../../reviews/2026-12-09-codex-task7b-review.md)). Added in review: if the two-query embedding batch fails, search the question alone. Live 11/11.
 
 ### Task 8: Eval: dev first, then a locked held-out run
 
