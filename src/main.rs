@@ -14,6 +14,7 @@ mod llm;
 mod retrieve;
 #[allow(dead_code)]
 mod source;
+mod web;
 
 /// Free legal information assistant for India: retrieves the rule and its exceptions, with sources.
 #[derive(Parser)]
@@ -39,8 +40,11 @@ enum Command {
         #[arg(long, default_value = "expanded", value_parser = ["flat", "expanded"])]
         mode: String,
     },
-    /// Serve the web UI and API
-    Serve,
+    /// Serve the web UI and API on 127.0.0.1
+    Serve {
+        #[arg(long, default_value_t = 3000)]
+        port: u16,
+    },
     /// Run the three-mode evaluation
     Eval,
 }
@@ -50,7 +54,7 @@ async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Index { units } => run_index(units).await,
         Command::Ask { question, mode } => run_ask(&question, &mode).await,
-        Command::Serve => anyhow::bail!("`serve` arrives in Task 6"),
+        Command::Serve { port } => run_serve(port).await,
         Command::Eval => anyhow::bail!("`eval` arrives in Task 8"),
     }
 }
@@ -88,6 +92,23 @@ async fn run_index(units: Option<PathBuf>) -> anyhow::Result<()> {
 
 fn index_path() -> PathBuf {
     PathBuf::from(std::env::var("INDEX_PATH").unwrap_or_else(|_| "data/index.json".into()))
+}
+
+async fn run_serve(port: u16) -> anyhow::Result<()> {
+    let llm = llm::Llm::from_env()?;
+    let sources = source::load_sources(Path::new("data/sources.json"))?;
+    let index = index::Index::load(&index_path(), llm.embed_model())?;
+    answer::check_sources(&index, &sources)?;
+    let links = source::load_links(Path::new("data/links.json"), &index.units)?;
+    let help = web::load_help(Path::new("data/help.json"))?;
+    let state = web::AppState {
+        index,
+        links,
+        sources,
+        llm,
+        help,
+    };
+    web::serve(std::sync::Arc::new(state), port).await
 }
 
 async fn run_ask(question: &str, mode: &str) -> anyhow::Result<()> {

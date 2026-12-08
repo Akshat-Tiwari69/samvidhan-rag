@@ -577,6 +577,7 @@ pub async fn serve(state: Arc<AppState>, port: u16) -> anyhow::Result<()>;
   - 200% zoom;
   - Windows Narrator reads the answer.
 - [ ] **Step 5:** Commit with the message `feat: accessible web UI with help directory`. **This completes the walking skeleton (v1.0 in the browser on the seed set).**
+- Done 2026-12-08: Codex found no code blockers after 3 rounds ([review](../../reviews/2026-12-08-codex-task6-review.md)). The owner confirmed the 200% zoom check and committed with the Narrator check still pending. Added in review: `/api/ask` requires `application/json` (415 otherwise); model errors show fixed public text (`public_message`); `evidence_n` accepts only ASCII digits within ASCII whitespace; the language gate uses `[\p{Alphabetic}--\p{Latin}]`; `ShownExcerpt.page` carries the PDF page for "Official source, p. X".
 
 ### Task 7: Full Constitution corpus (audited)
 

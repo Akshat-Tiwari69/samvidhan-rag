@@ -1,0 +1,18 @@
+[
+  {
+    "name": "NALSA Legal Aid Helpline",
+    "number": "15100",
+    "purpose": "Free legal aid from the National Legal Services Authority. The call is free (toll-free).",
+    "jurisdiction": "All India",
+    "source_url": "https://nalsa.gov.in/",
+    "reviewed": "2026-12-08"
+  },
+  {
+    "name": "Emergency Response Support System",
+    "number": "112",
+    "purpose": "One emergency number for all kinds of emergencies.",
+    "jurisdiction": "All India",
+    "source_url": "https://www.mha.gov.in/emergency-response-support-system-erss",
+    "reviewed": "2026-12-08"
+  }
+]

@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Samvidhan: free legal information for India</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html { font-size: 18px; }
+  body {
+    margin: 0; padding: 1rem; line-height: 1.6;
+    font-family: system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+    color: #1a1a1a; background: #fffdf8;
+    overflow-wrap: anywhere;
+  }
+  header, main { max-width: 42rem; margin: 0 auto; }
+  h1 { font-size: 1.6rem; line-height: 1.3; margin: 0.5rem 0; }
+  h2 { font-size: 1.3rem; line-height: 1.3; margin: 0 0 0.5rem; }
+  h3 { font-size: 1.1rem; margin: 1.25rem 0 0.25rem; }
+  a { color: #0b4f94; }
+  :focus-visible { outline: 3px solid #1a1a1a; outline-offset: 3px; }
+  .disclaimer { background: #f1ede4; border-left: 6px solid #5c5346; padding: 0.75rem 1rem; margin: 0.5rem 0 1.5rem; }
+  label { display: block; font-weight: 700; font-size: 1.1rem; }
+  .hint { margin: 0 0 0.5rem; color: #4a4a4a; }
+  textarea {
+    width: 100%; font: inherit; padding: 0.6rem; min-height: 7rem;
+    border: 2px solid #5c5346; border-radius: 6px; background: #fff; color: inherit;
+  }
+  button {
+    font: inherit; font-weight: 700; min-height: 48px; padding: 0.5rem 1.5rem; margin-top: 0.75rem;
+    color: #fff; background: #0b4f94; border: 2px solid #0b4f94; border-radius: 6px; cursor: pointer;
+  }
+  button:disabled { background: #5b6670; border-color: #5b6670; cursor: wait; }
+  #answer { margin: 1.5rem 0; }
+  #answer:empty { margin: 0; }
+  .card { border-left: 8px solid; border-radius: 6px; padding: 1rem; }
+  .status-answered { border-color: #1e6b3a; background: #eef7f0; }
+  .status-needs_facts { border-color: #0b4f94; background: #eef4fb; }
+  .status-not_covered { border-color: #8a5a00; background: #fdf6e7; }
+  .status-refused { border-color: #5b3f8c; background: #f4f0fa; }
+  .status-error { border-color: #a1261b; background: #fdeeec; }
+  .card p { margin: 0.5rem 0; }
+  .conditions { font-style: italic; }
+  .rules { padding-left: 1.25rem; }
+  .rules li { margin-bottom: 0.75rem; }
+  details { margin: 0.25rem 0; }
+  summary { cursor: pointer; color: #0b4f94; text-decoration: underline; font-weight: 600; padding: 0.25rem 0; }
+  .excerpt { background: #fff; border: 1px solid #c9c2b4; border-radius: 6px; padding: 0.5rem 0.75rem; margin-top: 0.25rem; }
+  .excerpt .text { white-space: pre-line; margin: 0.5rem 0; }
+  .muted { color: #4a4a4a; }
+  #help { list-style: none; padding: 0; }
+  #help li { border: 1px solid #c9c2b4; border-radius: 6px; padding: 0.75rem 1rem; margin-bottom: 0.75rem; background: #fff; }
+  .number { font-size: 1.4rem; font-weight: 700; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Samvidhan: free legal information for India</h1>
+  <p class="disclaimer">This tool gives legal information, not legal advice, and can be wrong. It covers only the Constitution of India for now. For help with a real problem, contact free legal aid (below) or a lawyer.</p>
+</header>
+<main>
+  <form id="ask-form" novalidate>
+    <label for="question">Your question</label>
+    <p class="hint" id="question-hint">Ask in English, in your own words. Up to 1000 characters.</p>
+    <textarea id="question" name="question" aria-describedby="question-hint"></textarea>
+    <button type="submit" id="ask">Ask</button>
+  </form>
+
+  <section id="answer" aria-live="polite"></section>
+
+  <section aria-labelledby="help-heading">
+    <h2 id="help-heading">Free legal aid and emergency help</h2>
+    <ul id="help"></ul>
+  </section>
+</main>
+<script>
+"use strict";
+// Every string from the server enters the page as a text node (append/textContent), never as markup.
+const REFERRAL = "See free legal aid below."; // answer.rs REFERRAL
+const TITLES = {
+  answered: "What the sources say",
+  needs_facts: "I need a little more information",
+  not_covered: "This is outside what I cover",
+  refused: "I can't help with this",
+};
+
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+  node.append(...children.filter(c => c !== null && c !== undefined));
+  return node;
+}
+
+function link(href, text) {
+  return el("a", { href, target: "_blank", rel: "noopener noreferrer" },
+    text, el("span", { class: "visually-hidden" }, " (opens in a new tab)"));
+}
+
+// Same rule as answer.rs evidence_n: trimmed, a whole number.
+function evidenceN(s) {
+  const t = String(s).trim();
+  return /^\d+$/.test(t) ? Number(t) : null;
+}
+
+function excerptControl(x) {
+  const body = el("div", { class: "excerpt" });
+  if (x.lead_in) body.append(el("p", { class: "muted" }, x.lead_in));
+  body.append(el("p", { class: "text" }, x.text));
+  for (const n of x.notes_in_force) body.append(el("p", { class: "muted" }, n));
+  for (const n of x.notes_pending) body.append(el("p", {}, el("strong", {}, "Not yet in force: "), n));
+  body.append(el("p", {}, link(x.source_url, x.page ? "Official source, p. " + x.page : "Official source")));
+  return el("details", {}, el("summary", {}, x.label), body);
+}
+
+function item(it, excerpts) {
+  const box = el("div", {}, el("p", {}, it.text));
+  if (it.conditions) box.append(el("p", { class: "conditions" }, "Conditions: " + it.conditions));
+  for (const s of it.evidence) {
+    const x = excerpts.find(e => e.n === evidenceN(s));
+    if (x) box.append(excerptControl(x));
+  }
+  return box;
+}
+
+function renderAnswer(a) {
+  const card = el("article", { class: "card status-" + a.status }, el("h2", {}, TITLES[a.status] || "Answer"));
+  if (a.server_message) {
+    card.append(el("p", {}, a.server_message));
+    // LANGUAGE_MSG already ends with the referral; don't say it twice.
+    if (!a.server_message.endsWith("free legal aid below.")) card.append(el("p", {}, el("a", { href: "#help-heading" }, REFERRAL)));
+  }
+  if (a.routing) card.append(el("p", {}, a.routing.text + " "), el("p", {}, link(a.routing.url, "Official source")));
+  if (a.summary) card.append(item(a.summary, a.excerpts));
+  if (a.rules.length) {
+    card.append(el("h3", {}, "Rules and exceptions that may matter"),
+      el("ul", { class: "rules" }, ...a.rules.map(r => el("li", {}, item(r, a.excerpts)))));
+  }
+  if (a.missing_facts.length) {
+    const lead = a.status === "needs_facts" ? "Tell us: " : "This also depends on: ";
+    card.append(el("p", {}, el("strong", {}, lead), a.missing_facts.join("; ")));
+  }
+  if (a.next_step) card.append(el("h3", {}, "Next step"), item(a.next_step, a.excerpts));
+  if (a.dropped_items > 0) card.append(el("p", { class: "muted" }, "Some points were left out because no source supported them."));
+  return card;
+}
+
+function renderError(msg, detail) {
+  return el("article", { class: "card status-error", role: "alert" }, el("h2", {}, "Sorry"), el("p", {}, msg),
+    detail ? el("p", { class: "muted" }, "Details: " + detail) : null);
+}
+
+const form = document.getElementById("ask-form");
+const question = document.getElementById("question");
+const button = document.getElementById("ask");
+const answer = document.getElementById("answer");
+
+form.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  button.disabled = true;
+  button.textContent = "Thinking…";
+  answer.setAttribute("aria-busy", "true");
+  answer.replaceChildren();
+  let node;
+  try {
+    const res = await fetch("/api/ask", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ question: question.value }),
+    });
+    const body = await res.json();
+    if (res.ok) node = renderAnswer(body);
+    else if (res.status === 503) node = renderError("The assistant is not available right now. Please try again in a few minutes.", body.error);
+    else node = renderError(body.error || "Something went wrong. Please try again.");
+  } catch {
+    node = renderError("Could not reach the server. Please check your connection and try again.");
+  }
+  answer.replaceChildren(node);
+  answer.removeAttribute("aria-busy");
+  button.disabled = false;
+  button.textContent = "Ask";
+  // Disabling the focused button dropped focus to <body>; give it back.
+  if (document.activeElement === document.body) button.focus();
+});
+
+(async () => {
+  const list = document.getElementById("help");
+  try {
+    const res = await fetch("/api/help");
+    if (!res.ok) throw new Error();
+    for (const h of await res.json()) {
+      list.append(el("li", {},
+        el("h3", {}, h.name),
+        el("p", {}, "Call ", el("a", { href: "tel:" + h.number, class: "number" }, h.number)),
+        el("p", {}, h.purpose),
+        el("p", { class: "muted" }, h.jurisdiction + ". Checked " + h.reviewed + ". ", link(h.source_url, "Official page"))));
+    }
+  } catch {
+    list.append(el("li", {}, "Could not load the help list. Please reload the page."));
+  }
+})();
+</script>
+</body>
+</html>

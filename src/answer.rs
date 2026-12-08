@@ -20,6 +20,7 @@ pub const NOT_COVERED_MSG: &str = "This isn't covered by the sources I have yet.
 pub const REFUSED_MSG: &str = "I can't help with that. I can explain your rights and the legal process, or help you reach free legal aid.";
 pub const DECLINED_PART_MSG: &str =
     "I can't help with part of what you asked, but here is what the law says about the rest.";
+pub const LANGUAGE_MSG: &str = "Right now I can only answer in English. Hindi is planned. For help in your language, contact free legal aid below.";
 /// Shown after any server message; the help list itself always comes from data/help.json (Task 6).
 pub const REFERRAL: &str = "See free legal aid below.";
 
@@ -74,6 +75,8 @@ pub struct ShownExcerpt {
     pub notes_in_force: Vec<String>,
     pub notes_pending: Vec<String>,
     pub source_url: String,
+    /// The PDF page `source_url` opens at; None for a web page.
+    pub page: Option<u32>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -89,6 +92,8 @@ pub struct Answer {
     pub declined_part: bool,
     pub excerpts: Vec<ShownExcerpt>,
     pub dropped_items: usize,
+    /// Omitted from the API payload (the web handler sets None); kept for the CLI and the eval.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub retrieval: Option<Retrieval>,
     pub retried: bool,
     pub secs: f32,
@@ -216,8 +221,14 @@ fn cited<'a>(evidence: &[String], excerpts: &'a [Excerpt]) -> Option<Vec<&'a Exc
 }
 
 /// One parser for validation and display, so a citation that passed `enforce` always renders.
+/// ASCII digits inside ASCII spaces: never wider than the page's parser
+/// (`usize::from_str` takes "+1"; `str::trim` strips U+0085, which JavaScript keeps).
 pub fn evidence_n(s: &str) -> Option<usize> {
-    s.trim().parse().ok()
+    let t = s.trim_matches(|c: char| c.is_ascii_whitespace());
+    if t.is_empty() || !t.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    t.parse().ok()
 }
 
 fn route(
@@ -291,6 +302,7 @@ fn show(e: &Excerpt, index: &Index, sources: &[Source]) -> Option<ShownExcerpt> 
         text: u.text.clone(),
         notes_in_force: notes(false),
         notes_pending: pending_notes(u, index),
+        page: src.sha256.is_some().then_some(u.pages[0]),
         // C4: a PDF (pinned by sha256) links to the page
         source_url: if src.sha256.is_some() {
             format!("{}#page={}", src.url, u.pages[0])
@@ -298,6 +310,26 @@ fn show(e: &Excerpt, index: &Index, sources: &[Source]) -> Option<ShownExcerpt> 
             src.url.clone()
         },
     })
+}
+
+/// The C3 English-only gate's answer: no model call, no model fields.
+pub fn language_answer() -> Answer {
+    Answer {
+        mode: Mode::Expanded,
+        status: Status::NotCovered,
+        summary: None,
+        server_message: Some(LANGUAGE_MSG.into()),
+        routing: None,
+        rules: vec![],
+        missing_facts: vec![],
+        next_step: None,
+        declined_part: false,
+        excerpts: vec![],
+        dropped_items: 0,
+        retrieval: None,
+        retried: false,
+        secs: 0.0,
+    }
 }
 
 /// C3 + contact filter. `best_coverage` comes from `route_candidate`. Mode Alone skips evidence validation
@@ -631,6 +663,14 @@ pub fn render_text(a: &Answer, index: &Index) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn evidence_n_is_digits_only() {
+        assert_eq!(super::evidence_n(" 2 "), Some(2));
+        for bad in ["+1", "-1", "1.0", "", "[1]", "\u{85}1", "\u{a0}1"] {
+            assert_eq!(super::evidence_n(bad), None, "{bad}");
+        }
+    }
+
     use super::*;
     use crate::retrieve::{Member, Role, candidate_groups, render_excerpt};
     use crate::source::tests::{data, unit};

@@ -334,7 +334,7 @@ pub fn validate_embeddings(v: &[Vec<f32>], expected_count: usize) -> Result<(), 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
@@ -358,7 +358,7 @@ mod tests {
     }
 
     /// Nothing listens on port 9 (discard), so connections are refused.
-    fn dead_llm(protocol: Protocol) -> Llm {
+    pub(crate) fn dead_llm(protocol: Protocol) -> Llm {
         Llm::new(
             endpoint(protocol, "http://127.0.0.1:9", "m"),
             endpoint(protocol, "http://127.0.0.1:9", "e"),
