@@ -5,6 +5,8 @@ use clap::{Parser, Subcommand};
 
 // ponytail: these allows go as later tasks call the rest (Task 4 search, Task 5 chat).
 #[allow(dead_code)]
+mod answer;
+#[allow(dead_code)]
 mod index;
 #[allow(dead_code)]
 mod llm;
@@ -31,7 +33,12 @@ enum Command {
         units: Option<PathBuf>,
     },
     /// Ask one question on the command line
-    Ask { question: String },
+    Ask {
+        question: String,
+        /// Retrieval mode (the model-alone baseline is eval-only)
+        #[arg(long, default_value = "expanded", value_parser = ["flat", "expanded"])]
+        mode: String,
+    },
     /// Serve the web UI and API
     Serve,
     /// Run the three-mode evaluation
@@ -42,7 +49,7 @@ enum Command {
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Index { units } => run_index(units).await,
-        Command::Ask { .. } => anyhow::bail!("`ask` arrives in Task 5"),
+        Command::Ask { question, mode } => run_ask(&question, &mode).await,
         Command::Serve => anyhow::bail!("`serve` arrives in Task 6"),
         Command::Eval => anyhow::bail!("`eval` arrives in Task 8"),
     }
@@ -66,8 +73,7 @@ async fn run_index(units: Option<PathBuf>) -> anyhow::Result<()> {
     let llm = llm::Llm::from_env()?;
     let unit_count = units.len();
     let idx = index::Index::build(units, &llm).await?;
-    let out =
-        PathBuf::from(std::env::var("INDEX_PATH").unwrap_or_else(|_| "data/index.json".into()));
+    let out = index_path();
     idx.save(&out)?;
     println!(
         "Indexed {unit_count} units from {} + data/coverage.json: {} segments, longest {longest} chars, embedded with {} in {:.1} s. Saved to {}.",
@@ -77,5 +83,25 @@ async fn run_index(units: Option<PathBuf>) -> anyhow::Result<()> {
         started.elapsed().as_secs_f64(),
         out.display()
     );
+    Ok(())
+}
+
+fn index_path() -> PathBuf {
+    PathBuf::from(std::env::var("INDEX_PATH").unwrap_or_else(|_| "data/index.json".into()))
+}
+
+async fn run_ask(question: &str, mode: &str) -> anyhow::Result<()> {
+    let llm = llm::Llm::from_env()?;
+    let sources = source::load_sources(Path::new("data/sources.json"))?;
+    let idx = index::Index::load(&index_path(), llm.embed_model())?;
+    answer::check_sources(&idx, &sources)?;
+    let links = source::load_links(Path::new("data/links.json"), &idx.units)?;
+    let mode = if mode == "flat" {
+        answer::Mode::Flat
+    } else {
+        answer::Mode::Expanded
+    };
+    let a = answer::answer(&idx, &links, &sources, &llm, question, mode).await?;
+    println!("{}", answer::render_text(&a, &idx));
     Ok(())
 }

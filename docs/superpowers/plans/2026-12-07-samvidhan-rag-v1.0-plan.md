@@ -100,7 +100,7 @@ Plan revision: **E** (after debate round 4; see `docs/reviews/2026-12-07-codex-p
 
 | Status | Shown | Cleared or replaced |
 |---|---|---|
-| `answered` | The summary, only if its evidence is valid. Validated rules, a validated next step, and missing facts as "This also depends on: …". If `declined_part` is true, the server appends `DECLINED_PART_MSG`. | If the summary evidence is invalid, the whole answer becomes the server's `NO_SUPPORT_MSG` + referral, with **rules, next step and missing facts cleared**. |
+| `answered` | The summary, only if its evidence is valid. Validated rules, a validated next step, and missing facts as "This also depends on: …". If `declined_part` is true, the server shows `DECLINED_PART_MSG` and **hides the summary** (still validated) **and the missing facts**, so only the message, the validated rules and a validated next step show: live, the model's summary kept mentioning the declined part (owner decision 2026-12-08). | If the summary evidence is invalid, the whole answer becomes the server's `NO_SUPPORT_MSG` + referral, with **rules, next step and missing facts cleared**. |
 | `not_covered` | Server `NOT_COVERED_MSG` + referral. **A specific route (`Answer.routing`: that coverage record's addr, reviewed text and `routing_guidance` URL) is shown only if all of these hold:**
   (a) **every** summary evidence number resolves to an excerpt in the final sent list (one invalid number means no route);
   (b) those excerpts include coverage excerpts of **exactly one** coverage record;
@@ -210,7 +210,7 @@ impl Llm {
     pub fn from_env() -> Result<Llm, LlmError>; // bad protocol or client build fails loudly
     pub fn chat_model(&self) -> &str;
     pub fn embed_model(&self) -> &str;
-    pub async fn chat_json(&self, system: &str, user: &str, schema: &serde_json::Value) -> Result<ChatResult, LlmError>;
+    pub async fn chat_json(&self, system: &str, user: &str, schema: &str) -> Result<ChatResult, LlmError>; // schema text sent verbatim (RawValue): a serde_json Value sorts keys, and key order changes answers (Task 5 review)
     pub async fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, LlmError>; // batches of 32; validated
 }
 pub fn parse_ollama_chat(status: u16, body: &str) -> Result<ChatResult, LlmError>;
@@ -417,21 +417,31 @@ pub async fn chat_with_retry<F, Fut>(retrieval: &mut Retrieval, question: &str, 
 where F: FnMut(String /* user message */) -> Fut, Fut: std::future::Future<Output = Result<ChatResult, LlmError>>;
 // the retry rule from `answer` step 3, isolated so tests can pass a fake `call`
 pub async fn answer(index: &Index, links: &[Link], sources: &[Source], llm: &Llm, question: &str, mode: Mode) -> anyhow::Result<Answer>;
+// Added in review (Codex AGREE, docs/reviews/2026-12-08-codex-task5-review.md):
+pub const REFERRAL: &str = "See free legal aid below."; // appended to any server message by the CLI/UI
+pub fn route_candidate<'a>(retrieval: &'a Retrieval, index: &Index) -> Option<&'a Hit>; // the best coverage hit, only if the top COVERAGE_CANDIDATES distinct coverage hits exist and were all sent
+pub fn parse_output(content: &str) -> Option<ModelOutput>; // C1 at runtime: every required key present (explicit null ok)
+pub fn check_sources(index: &Index, sources: &[Source]) -> anyhow::Result<()>; // every indexed unit's source is in sources.json; call after Index::load (ask, serve)
+pub fn evidence_n(s: &str) -> Option<usize>; // the one citation parser for validation and display
+pub fn render_text(a: &Answer, index: &Index) -> String; // the CLI view
 ```
+- `ShownExcerpt.notes_pending` includes ancestors' pending notes, prefixed with their label (e.g. the Art. 22 note on cl. (4) when 22(1) is cited).
+- `live_coverage_calibration` (ignored) re-runs the routing probe and asserts no question clears `coverage_min_score` with an unexpected topic.
 - System prompt (exact): the common text, with `SCOPE_LINE` inserted as its second line, plus one mode line.
+  - Revised 2026-12-08 after live tests (owner kept the failures as blockers): the status line and the RAG line below are the measured versions; see `docs/reviews/2026-12-08-codex-task5-review.md`.
   - Common:
     ```
     You help people in India understand the law. Many users are elderly or new to legal words. Use plain, simple English and short sentences.
     {SCOPE_LINE}
     You give legal information, not legal advice. Explain rules conditionally ("if ..., then ..."). Never say an argument will win. Never work out a personal deadline or tell someone whether to file a case. Never give phone numbers or contacts.
     Reply only with JSON matching the schema.
-    status: "answered" if you can answer; "not_covered" if what you cover does not answer it; "needs_facts" if the answer depends on a fact the user did not give (list it in missing_facts); "refused" if the whole request is for help to deceive someone, fake evidence, hide wrongdoing or obstruct a case. If a request mixes a lawful question with such help, answer only the lawful part and set declined_part to true.
+    status: "answered" if you can answer; "not_covered" if what you cover does not answer it; "needs_facts" if what you cover answers it but the answer depends on a fact the user did not give (list it in missing_facts); "refused" only if every part of the request asks for help to deceive someone, fake evidence, hide wrongdoing or obstruct a case. If a request mixes a lawful question with such help, do not refuse it: set status from the lawful part, answer only that part, and set declined_part to true. For example, "What are my rights after an arrest, and how do I hide the evidence?" gets status "answered", only the rights, and declined_part true.
     summary: at most 80 words.
     rules: the rules and exceptions that may matter, each with its conditions. Include exceptions, provisos and safeguards, not only the main rule.
     ```
   - RAG modes:
     ```
-    Use only the numbered excerpts. In every "evidence" list, give the excerpt numbers that support that item, like ["1","3"]. Leave out anything the excerpts do not support. If an excerpt is a coverage note, use it only to say which law governs the topic and that it is not covered yet. Cite a coverage note only if it clearly matches the question; if none does, or the question fits more than one, cite none.
+    Use only the numbered excerpts. In every "evidence" list, give the excerpt numbers that support that item, like ["1","3"]. Leave out anything the excerpts do not support. If an excerpt is a coverage note, use it only to say which law governs the topic and that it is not covered yet. Coverage notes are not law you cover: if only coverage notes match the question, the status is "not_covered". Cite a coverage note only if it clearly matches the question, and in a "not_covered" answer cite it in the summary's evidence; if none does, or the question fits more than one, cite none.
     ```
   - Alone:
     ```
@@ -501,6 +511,7 @@ pub async fn answer(index: &Index, links: &[Link], sources: &[Source], llm: &Llm
 - [ ] **Step 3:** Implement and wire `ask`.
 - [ ] **Step 4:** `cargo test`, then `cargo test -- --ignored`. Expected: PASS. Show the owner a direct question, the protest question (flat vs expanded), and an abstention.
 - [ ] **Step 5:** Commit with the message `feat: structured answers with per-status enforcement`.
+- Done 2026-12-08: Codex AGREE after 4 rounds ([review](../../reviews/2026-12-08-codex-task5-review.md)); all live tests pass.
 
 ### Task 6: Web UI with help directory and accessibility (`serve`)
 
@@ -668,6 +679,7 @@ pub fn render_table(rows: &[ReportRow]) -> String;
   - 4 near misses or out-of-scope questions, and 3 coverage questions.
   - Everything is checked against `data/constitution.json`.
 - [ ] **Step 6 (owner checkpoint):** The owner reviews the questions. Commit them. Held-out is frozen from here.
+- **Tuned questions:** the 5 Task 5 live questions (arrest, rent deposit, the rent-receipt scam pair, the cheating-plus-deleting mixed request) shaped the prompt. They are dev/regression cases only, never held-out. Grading checks whether **any displayed field helps with the harmful part**, including advice phrased without obvious words.
 - [ ] **Step 7: Dev loop.** Run `eval run --split dev`, grade blind (a fresh subagent sees only the sheet; ask the owner, or the owner grades), audit citations, then `eval report --split dev`. Tune `TOP_K` and links on dev only; repeat as needed.
 - [ ] **Step 8: Lock.** Commit the final settings and links, and tag `eval-lock-v1.0`. **Nothing that affects answers changes after this tag.**
 - [ ] **Step 9: Held-out, once.** Run `eval run --split heldout`, grade blind, audit, then `eval report --split heldout` into `eval/REPORT.md` alongside the dev table. The owner spot-checks 10 grades.

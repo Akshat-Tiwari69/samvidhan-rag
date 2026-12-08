@@ -4,7 +4,8 @@
 use std::fmt;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,6 +84,55 @@ impl Protocol {
     }
 }
 
+#[derive(Serialize)]
+struct Message<'a> {
+    role: &'a str,
+    content: &'a str,
+}
+
+/// The C2 chat body with `format` copied verbatim from `schema` (field order is the struct's order).
+#[derive(Serialize)]
+struct ChatBody<'a> {
+    model: &'a str,
+    messages: [Message<'a>; 2],
+    stream: bool,
+    think: bool,
+    format: &'a RawValue,
+    truncate: bool,
+    shift: bool,
+    options: Value,
+}
+
+fn ollama_chat_body(
+    model: &str,
+    system: &str,
+    user: &str,
+    schema: &str,
+) -> Result<String, LlmError> {
+    let format: &RawValue = serde_json::from_str(schema)
+        .map_err(|e| LlmError::Other(format!("the schema is not valid JSON: {e}")))?;
+    let body = ChatBody {
+        model,
+        messages: [
+            Message {
+                role: "system",
+                content: system,
+            },
+            Message {
+                role: "user",
+                content: user,
+            },
+        ],
+        stream: false,
+        think: false,
+        format,
+        truncate: false,
+        shift: false,
+        options: json!({"temperature": 0, "num_predict": 900, "num_ctx": 4096}),
+    };
+    serde_json::to_string(&body).map_err(|e| LlmError::Other(e.to_string()))
+}
+
 fn not_enabled() -> LlmError {
     LlmError::Other("openai protocol not enabled in v1.0".into())
 }
@@ -125,30 +175,21 @@ impl Llm {
         &self.embed.model
     }
 
+    /// `schema` is JSON text, sent verbatim: the model writes its keys in the schema's order, and C1 puts
+    /// `status` first. Going through a serde_json `Value` would sort them alphabetically, which measurably
+    /// changed answers (docs/reviews/2026-12-08-codex-task5-review.md).
     pub async fn chat_json(
         &self,
         system: &str,
         user: &str,
-        schema: &Value,
+        schema: &str,
     ) -> Result<ChatResult, LlmError> {
         let ep = &self.chat;
         if ep.protocol == Protocol::OpenAi {
             return Err(not_enabled());
         }
-        let body = json!({
-            "model": ep.model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user}
-            ],
-            "stream": false,
-            "think": false,
-            "format": schema,
-            "truncate": false,
-            "shift": false,
-            "options": {"temperature": 0, "num_predict": 900, "num_ctx": 4096}
-        });
-        let (status, text) = self.post(ep, "/api/chat", &body).await?;
+        let body = ollama_chat_body(&ep.model, system, user, schema)?;
+        let (status, text) = self.post(ep, "/api/chat", body).await?;
         parse_ollama_chat(status, &text)
     }
 
@@ -164,7 +205,7 @@ impl Llm {
         let mut all = Vec::with_capacity(texts.len());
         for batch in texts.chunks(EMBED_BATCH) {
             let body = json!({"model": ep.model, "input": batch, "truncate": false});
-            let (status, text) = self.post(ep, "/api/embed", &body).await?;
+            let (status, text) = self.post(ep, "/api/embed", body.to_string()).await?;
             if !(200..300).contains(&status) {
                 return Err(http_error(status, &text));
             }
@@ -181,7 +222,7 @@ impl Llm {
         &self,
         ep: &Endpoint,
         path: &str,
-        body: &Value,
+        body: String,
     ) -> Result<(u16, String), LlmError> {
         let net_err = |e: reqwest::Error| {
             if e.is_connect() || e.is_timeout() {
@@ -193,7 +234,8 @@ impl Llm {
         let mut req = self
             .http
             .post(format!("{}{path}", ep.base_url.trim_end_matches('/')))
-            .json(body);
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body);
         if let Some(key) = &ep.api_key {
             req = req.bearer_auth(key);
         }
@@ -324,23 +366,22 @@ mod tests {
         .unwrap()
     }
 
-    // ponytail: test-only copy of C1; Task 5's `answer::schema()` is the real one.
-    fn c1() -> Value {
-        json!({
-            "type": "object",
-            "required": ["status", "summary", "rules", "missing_facts", "next_step", "declined_part"],
-            "properties": {
-                "status": {"enum": ["answered", "not_covered", "needs_facts", "refused"]},
-                "summary": {"$ref": "#/$defs/item"},
-                "rules": {"type": "array", "items": {"$ref": "#/$defs/item"}},
-                "missing_facts": {"type": "array", "items": {"type": "string"}},
-                "next_step": {"anyOf": [{"$ref": "#/$defs/item"}, {"type": "null"}]},
-                "declined_part": {"type": "boolean"}
-            },
-            "$defs": {"item": {"type": "object", "required": ["text", "conditions", "evidence"],
-                "properties": {"text": {"type": "string"}, "conditions": {"type": "string"},
-                               "evidence": {"type": "array", "items": {"type": "string"}}}}}
-        })
+    fn c1() -> &'static str {
+        crate::answer::C1
+    }
+
+    #[test]
+    fn chat_body_keeps_schema_key_order() {
+        let body = ollama_chat_body("m", "sys", "usr", crate::answer::C1).unwrap();
+        let props = &body[body.find(r#""properties""#).unwrap()..];
+        let at = |k: &str| props.find(&format!("\"{k}\"")).unwrap();
+        let (st, su, de) = (at("status"), at("summary"), at("declined_part"));
+        assert!(st < su && su < de, "{body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["think"], json!(false));
+        assert_eq!(v["options"]["num_predict"], json!(900));
+        assert_eq!(v["messages"][1]["content"], json!("usr"));
+        assert!(ollama_chat_body("m", "s", "u", "{not json").is_err());
     }
 
     /// Test-only full check of a C1 response: keys, enum, nested item shapes, element types.
@@ -423,7 +464,7 @@ mod tests {
     #[tokio::test]
     async fn unreachable_server_gives_hint() {
         let err = dead_llm(Protocol::Ollama)
-            .chat_json("s", "u", &c1())
+            .chat_json("s", "u", c1())
             .await
             .unwrap_err();
         assert_eq!(err, LlmError::Unreachable("http://127.0.0.1:9".into()));
@@ -628,7 +669,7 @@ mod tests {
     async fn openai_is_not_enabled() {
         let llm = dead_llm(Protocol::OpenAi);
         let want = LlmError::Other("openai protocol not enabled in v1.0".into());
-        assert_eq!(llm.chat_json("s", "u", &c1()).await, Err(want));
+        assert_eq!(llm.chat_json("s", "u", c1()).await, Err(want));
         assert!(Protocol::parse("bogus").is_err());
         assert_eq!(Protocol::parse("openai"), Ok(Protocol::OpenAi));
     }
@@ -638,7 +679,7 @@ mod tests {
     async fn live_missing_model_message() {
         let mut llm = Llm::from_env().unwrap();
         llm.chat.model = "no-such-model:latest".into();
-        let err = llm.chat_json("s", "u", &c1()).await.unwrap_err();
+        let err = llm.chat_json("s", "u", c1()).await.unwrap_err();
         assert_eq!(err, LlmError::ModelMissing("no-such-model:latest".into()));
         assert!(err.to_string().contains("ollama pull no-such-model:latest"));
     }
@@ -652,7 +693,7 @@ mod tests {
             .chat_json(
                 "Answer using only the numbered excerpts. Cite excerpt numbers as evidence. Reply only with JSON matching the schema.",
                 user,
-                &c1(),
+                c1(),
             )
             .await
             .unwrap();
@@ -683,7 +724,7 @@ mod tests {
         // 112 and 187 paragraphs gave 3,608 and 6,008 prompt tokens in the probe.
         for k in [112, 187] {
             let r = llm
-                .chat_json("Reply with the single word OK.", &PARA.repeat(k), &c1())
+                .chat_json("Reply with the single word OK.", &PARA.repeat(k), c1())
                 .await;
             assert_eq!(r, Err(LlmError::InputTooLong), "{k} paragraphs");
         }
