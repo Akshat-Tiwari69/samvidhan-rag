@@ -11,5 +11,45 @@
       "pp. 1-31: front matter (preface, list of abbreviations, contents)",
       "pp. 382-402: Appendices I-III (Constitution (One Hundredth Amendment) Act, 2015; Constitution (Application to Jammu and Kashmir) Order, 2019; declaration under article 370(3))"
     ]
+  },
+  {
+    "id": "ic_home",
+    "title": "India Code",
+    "url": "https://indiacode.gov.in/",
+    "sha256": null,
+    "edition_date": "2026-12-08",
+    "coverage": "Routing only: the India Code home page, a neutral route where the governing Act depends on the person. Never evidence for law.",
+    "kind": "routing_guidance",
+    "exclusions": []
+  },
+  {
+    "id": "ic_cpa2019",
+    "title": "The Consumer Protection Act, 2019",
+    "url": "https://indiacode.gov.in/act/1b6c1754-47b1-411e-9607-1712a9caf368",
+    "sha256": null,
+    "edition_date": "2026-12-08",
+    "coverage": "Routing only: the central Act's page on India Code, verified 2026-12-08. Never evidence for law.",
+    "kind": "routing_guidance",
+    "exclusions": []
+  },
+  {
+    "id": "ic_mwpsc2007",
+    "title": "The Maintenance and Welfare of Parents and Senior Citizens Act, 2007",
+    "url": "https://indiacode.gov.in/act/2cc52f43-b784-447c-b84e-38cebfda552e",
+    "sha256": null,
+    "edition_date": "2026-12-08",
+    "coverage": "Routing only: the central Act's page on India Code, verified 2026-12-08. Never evidence for law.",
+    "kind": "routing_guidance",
+    "exclusions": []
+  },
+  {
+    "id": "ic_pwdva2005",
+    "title": "The Protection of Women from Domestic Violence Act, 2005",
+    "url": "https://indiacode.gov.in/act/4311e86f-7d98-40b6-8a80-2195278207cb",
+    "sha256": null,
+    "edition_date": "2026-12-08",
+    "coverage": "Routing only: the central Act's page on India Code, verified 2026-12-08. Never evidence for law.",
+    "kind": "routing_guidance",
+    "exclusions": []
   }
 ]

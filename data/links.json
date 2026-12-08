@@ -1,0 +1,8 @@
+[
+  {"from": "coi/art19/cl2", "to": "coi/art19/cl1/a", "why": "Reasonable restrictions on freedom of speech and expression"},
+  {"from": "coi/art19/cl3", "to": "coi/art19/cl1/b", "why": "Reasonable restrictions on the right to assemble peaceably"},
+  {"from": "coi/art15/cl3", "to": "coi/art15/cl1", "why": "Special provision for women and children is not barred discrimination"},
+  {"from": "coi/art15/cl4", "to": "coi/art15/cl1", "why": "Special provision for backward classes, SCs and STs is not barred discrimination"},
+  {"from": "coi/art22/cl3", "to": "coi/art22/cl1", "why": "Enemy aliens and preventive detention are excluded from clause (1)"},
+  {"from": "coi/art22/cl3", "to": "coi/art22/cl2", "why": "Enemy aliens and preventive detention are excluded from clause (2)"}
+]

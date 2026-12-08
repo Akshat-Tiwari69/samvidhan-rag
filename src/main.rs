@@ -1,7 +1,15 @@
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
 use clap::{Parser, Subcommand};
 
-#[allow(dead_code)] // ponytail: drop this allow in Task 3, when `index` uses the client
+// ponytail: these allows go as later tasks call the rest (Task 4 search, Task 5 chat).
+#[allow(dead_code)]
+mod index;
+#[allow(dead_code)]
 mod llm;
+#[allow(dead_code)]
+mod source;
 
 /// Free legal information assistant for India: retrieves the rule and its exceptions, with sources.
 #[derive(Parser)]
@@ -14,7 +22,12 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Build the vector index from the source units
-    Index,
+    Index {
+        /// Units file; defaults to data/constitution.json, or data/seed.json until that exists.
+        /// data/coverage.json is always included.
+        #[arg(long)]
+        units: Option<PathBuf>,
+    },
     /// Ask one question on the command line
     Ask { question: String },
     /// Serve the web UI and API
@@ -26,9 +39,41 @@ enum Command {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
-        Command::Index => anyhow::bail!("`index` arrives in Task 3"),
+        Command::Index { units } => run_index(units).await,
         Command::Ask { .. } => anyhow::bail!("`ask` arrives in Task 5"),
         Command::Serve => anyhow::bail!("`serve` arrives in Task 6"),
         Command::Eval => anyhow::bail!("`eval` arrives in Task 8"),
     }
+}
+
+async fn run_index(units: Option<PathBuf>) -> anyhow::Result<()> {
+    let started = Instant::now();
+    let units_path = units.unwrap_or_else(|| {
+        let full = PathBuf::from("data/constitution.json");
+        if full.exists() {
+            full
+        } else {
+            PathBuf::from("data/seed.json")
+        }
+    });
+    let sources = source::load_sources(Path::new("data/sources.json"))?;
+    let units = source::load_units(&[&units_path, Path::new("data/coverage.json")], &sources)?;
+    source::load_links(Path::new("data/links.json"), &units)?; // fail before embedding, not after
+    let segs: Vec<String> = units.iter().flat_map(source::segments).collect();
+    let longest = segs.iter().map(|s| s.chars().count()).max().unwrap_or(0);
+    let llm = llm::Llm::from_env()?;
+    let unit_count = units.len();
+    let idx = index::Index::build(units, &llm).await?;
+    let out =
+        PathBuf::from(std::env::var("INDEX_PATH").unwrap_or_else(|_| "data/index.json".into()));
+    idx.save(&out)?;
+    println!(
+        "Indexed {unit_count} units from {} + data/coverage.json: {} segments, longest {longest} chars, embedded with {} in {:.1} s. Saved to {}.",
+        units_path.display(),
+        segs.len(),
+        llm.embed_model(),
+        started.elapsed().as_secs_f64(),
+        out.display()
+    );
+    Ok(())
 }

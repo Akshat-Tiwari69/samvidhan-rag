@@ -1,0 +1,427 @@
+[
+  {
+    "addr": "coi/preamble",
+    "parent": null,
+    "law": "Constitution of India",
+    "label": "Preamble",
+    "title": "Preamble",
+    "part": null,
+    "kind": "operative",
+    "text": "WE, THE PEOPLE OF INDIA, having solemnly resolved to constitute India into a SOVEREIGN SOCIALIST SECULAR DEMOCRATIC REPUBLIC and to secure to all its citizens:\nJUSTICE, social, economic and political;\nLIBERTY of thought, expression, belief, faith and worship;\nEQUALITY of status and of opportunity;\nand to promote among them all\nFRATERNITY assuring the dignity of the individual and the unity and integrity of the Nation;\nIN OUR CONSTITUENT ASSEMBLY this twenty-sixth day of November, 1949, do HEREBY ADOPT, ENACT AND GIVE TO OURSELVES THIS CONSTITUTION.",
+    "notes": [
+      {
+        "kind": "amendment",
+        "text": "\"SOVEREIGN SOCIALIST SECULAR DEMOCRATIC REPUBLIC\" subs. by the Constitution (Forty-second Amendment) Act, 1976, s. 2, for \"SOVEREIGN DEMOCRATIC REPUBLIC\" (w.e.f. 3-1-1977)."
+      },
+      {
+        "kind": "amendment",
+        "text": "\"unity and integrity of the Nation\" subs. by the Constitution (Forty-second Amendment) Act, 1976, s. 2, for \"Unity of the Nation\" (w.e.f. 3-1-1977)."
+      }
+    ],
+    "pages": [
+      32,
+      32
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art14",
+    "parent": null,
+    "law": "Constitution of India",
+    "label": "Art. 14",
+    "title": "Equality before law",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "The State shall not deny to any person equality before the law or the equal protection of the laws within the territory of India.",
+    "notes": [],
+    "pages": [
+      37,
+      37
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art15",
+    "parent": null,
+    "law": "Constitution of India",
+    "label": "Art. 15",
+    "title": "Prohibition of discrimination on grounds of religion, race, caste, sex or place of birth",
+    "part": "Part III — Fundamental Rights",
+    "kind": "heading",
+    "text": "",
+    "notes": [],
+    "pages": [
+      37,
+      39
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art15/cl1",
+    "parent": "coi/art15",
+    "law": "Constitution of India",
+    "label": "Art. 15(1)",
+    "title": "Prohibition of discrimination on grounds of religion, race, caste, sex or place of birth",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "The State shall not discriminate against any citizen on grounds only of religion, race, caste, sex, place of birth or any of them.",
+    "notes": [],
+    "pages": [
+      37,
+      37
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art15/cl3",
+    "parent": "coi/art15",
+    "law": "Constitution of India",
+    "label": "Art. 15(3)",
+    "title": "Prohibition of discrimination on grounds of religion, race, caste, sex or place of birth",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "Nothing in this article shall prevent the State from making any special provision for women and children.",
+    "notes": [],
+    "pages": [
+      38,
+      38
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art15/cl4",
+    "parent": "coi/art15",
+    "law": "Constitution of India",
+    "label": "Art. 15(4)",
+    "title": "Prohibition of discrimination on grounds of religion, race, caste, sex or place of birth",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "Nothing in this article or in clause (2) of article 29 shall prevent the State from making any special provision for the advancement of any socially and educationally backward classes of citizens or for the Scheduled Castes and the Scheduled Tribes.",
+    "notes": [
+      {
+        "kind": "amendment",
+        "text": "Clause (4) added by the Constitution (First Amendment) Act, 1951, s. 2 (w.e.f. 18-6-1951)."
+      }
+    ],
+    "pages": [
+      38,
+      38
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art19",
+    "parent": null,
+    "law": "Constitution of India",
+    "label": "Art. 19",
+    "title": "Protection of certain rights regarding freedom of speech, etc.",
+    "part": "Part III — Fundamental Rights",
+    "kind": "heading",
+    "text": "",
+    "notes": [],
+    "pages": [
+      40,
+      42
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art19/cl1",
+    "parent": "coi/art19",
+    "law": "Constitution of India",
+    "label": "Art. 19(1)",
+    "title": "Protection of certain rights regarding freedom of speech, etc.",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "All citizens shall have the right—",
+    "notes": [],
+    "pages": [
+      40,
+      40
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art19/cl1/a",
+    "parent": "coi/art19/cl1",
+    "law": "Constitution of India",
+    "label": "Art. 19(1)(a)",
+    "title": "Protection of certain rights regarding freedom of speech, etc.",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "to freedom of speech and expression;",
+    "notes": [],
+    "pages": [
+      40,
+      40
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art19/cl1/b",
+    "parent": "coi/art19/cl1",
+    "law": "Constitution of India",
+    "label": "Art. 19(1)(b)",
+    "title": "Protection of certain rights regarding freedom of speech, etc.",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "to assemble peaceably and without arms;",
+    "notes": [],
+    "pages": [
+      40,
+      40
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art19/cl2",
+    "parent": "coi/art19",
+    "law": "Constitution of India",
+    "label": "Art. 19(2)",
+    "title": "Protection of certain rights regarding freedom of speech, etc.",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "Nothing in sub-clause (a) of clause (1) shall affect the operation of any existing law, or prevent the State from making any law, in so far as such law imposes reasonable restrictions on the exercise of the right conferred by the said sub-clause in the interests of the sovereignty and integrity of India, the security of the State, friendly relations with foreign States, public order, decency or morality, or in relation to contempt of court, defamation or incitement to an offence.",
+    "notes": [
+      {
+        "kind": "amendment",
+        "text": "Clause (2) subs. by the Constitution (First Amendment) Act, 1951, s. 3 (with retrospective effect)."
+      },
+      {
+        "kind": "amendment",
+        "text": "\"the sovereignty and integrity of India\" ins. by the Constitution (Sixteenth Amendment) Act, 1963, s. 2 (w.e.f. 5-10-1963)."
+      }
+    ],
+    "pages": [
+      41,
+      41
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art19/cl3",
+    "parent": "coi/art19",
+    "law": "Constitution of India",
+    "label": "Art. 19(3)",
+    "title": "Protection of certain rights regarding freedom of speech, etc.",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "Nothing in sub-clause (b) of the said clause shall affect the operation of any existing law in so far as it imposes, or prevent the State from making any law imposing, in the interests of the sovereignty and integrity of India or public order, reasonable restrictions on the exercise of the right conferred by the said sub-clause.",
+    "notes": [
+      {
+        "kind": "amendment",
+        "text": "\"the sovereignty and integrity of India or\" ins. by the Constitution (Sixteenth Amendment) Act, 1963, s. 2 (w.e.f. 5-10-1963)."
+      }
+    ],
+    "pages": [
+      41,
+      41
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art21",
+    "parent": null,
+    "law": "Constitution of India",
+    "label": "Art. 21",
+    "title": "Protection of life and personal liberty",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "No person shall be deprived of his life or personal liberty except according to procedure established by law.",
+    "notes": [],
+    "pages": [
+      42,
+      42
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art21A",
+    "parent": null,
+    "law": "Constitution of India",
+    "label": "Art. 21A",
+    "title": "Right to education",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "The State shall provide free and compulsory education to all children of the age of six to fourteen years in such manner as the State may, by law, determine.",
+    "notes": [
+      {
+        "kind": "amendment",
+        "text": "Article 21A ins. by the Constitution (Eighty-sixth Amendment) Act, 2002, s. 2 (w.e.f. 1-4-2010)."
+      }
+    ],
+    "pages": [
+      42,
+      42
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art22",
+    "parent": null,
+    "law": "Constitution of India",
+    "label": "Art. 22",
+    "title": "Protection against arrest and detention in certain cases",
+    "part": "Part III — Fundamental Rights",
+    "kind": "heading",
+    "text": "",
+    "notes": [
+      {
+        "kind": "pending",
+        "text": "Cl. (4) shall stand substituted by the Constitution (Forty-fourth Amendment) Act, 1978, s. 3 (date yet to be notified) as—\n\"(4) No law providing for preventive detention shall authorise the detention of a person for a longer period than two months unless an Advisory Board constituted in accordance with the recommendations of the Chief Justice of the appropriate High Court has reported before the expiration of the said period of two months that there is in its opinion sufficient cause for such detention:\nProvided that an Advisory Board shall consist of a Chairman and not less than two other members, and the Chairman shall be a serving Judge of the appropriate High Court and the other members shall be serving or retired Judges of any High Court :\nProvided further that nothing in this clause shall authorise the detention of any person beyond the maximum period prescribed by any law made by Parliament under sub-clause (a) of clause (7).\nExplanation.—In this clause, \"appropriate High Court\" means,—\n(i) in the case of the detention of a person in pursuance of an order of detention made by the Government of India or an officer or authority subordinate to that Government, the High Court for the Union territory of Dehli;\n(ii) in the case of the detention of a person in pursuance of an order of detention made by the Government of any State (other than a Union territory), the High Court for that State; and\n(iii) in the case of the detention of a person in pursuance of an order of detention made by the administrator of a Union territory or an officer or authority subordinate to such administrator, such High Court as may be specified by or under any law made by Parliament in this behalf.\"."
+      }
+    ],
+    "pages": [
+      42,
+      43
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art22/cl1",
+    "parent": "coi/art22",
+    "law": "Constitution of India",
+    "label": "Art. 22(1)",
+    "title": "Protection against arrest and detention in certain cases",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "No person who is arrested shall be detained in custody without being informed, as soon as may be, of the grounds for such arrest nor shall he be denied the right to consult, and to be defended by, a legal practitioner of his choice.",
+    "notes": [],
+    "pages": [
+      42,
+      42
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art22/cl2",
+    "parent": "coi/art22",
+    "law": "Constitution of India",
+    "label": "Art. 22(2)",
+    "title": "Protection against arrest and detention in certain cases",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "Every person who is arrested and detained in custody shall be produced before the nearest magistrate within a period of twenty-four hours of such arrest excluding the time necessary for the journey from the place of arrest to the court of the magistrate and no such person shall be detained in custody beyond the said period without the authority of a magistrate.",
+    "notes": [],
+    "pages": [
+      43,
+      43
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art22/cl3",
+    "parent": "coi/art22",
+    "law": "Constitution of India",
+    "label": "Art. 22(3)",
+    "title": "Protection against arrest and detention in certain cases",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "Nothing in clauses (1) and (2) shall apply—\n(a) to any person who for the time being is an enemy alien; or\n(b) to any person who is arrested or detained under any law providing for preventive detention.",
+    "notes": [],
+    "pages": [
+      43,
+      43
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art31",
+    "parent": null,
+    "law": "Constitution of India",
+    "label": "Art. 31",
+    "title": "Compulsory acquisition of property",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "[Compulsory acquisition of property.]—Omitted.",
+    "notes": [
+      {
+        "kind": "amendment",
+        "text": "Article 31 omitted by the Constitution (Forty-fourth Amendment) Act, 1978, s. 6 (w.e.f. 20-6-1979)."
+      }
+    ],
+    "pages": [
+      47,
+      47
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art32",
+    "parent": null,
+    "law": "Constitution of India",
+    "label": "Art. 32",
+    "title": "Remedies for enforcement of rights conferred by this Part",
+    "part": "Part III — Fundamental Rights",
+    "kind": "heading",
+    "text": "",
+    "notes": [],
+    "pages": [
+      50,
+      50
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art32/cl1",
+    "parent": "coi/art32",
+    "law": "Constitution of India",
+    "label": "Art. 32(1)",
+    "title": "Remedies for enforcement of rights conferred by this Part",
+    "part": "Part III — Fundamental Rights",
+    "kind": "operative",
+    "text": "The right to move the Supreme Court by appropriate proceedings for the enforcement of the rights conferred by this Part is guaranteed.",
+    "notes": [],
+    "pages": [
+      50,
+      50
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art51A",
+    "parent": null,
+    "law": "Constitution of India",
+    "label": "Art. 51A",
+    "title": "Fundamental duties",
+    "part": "Part IVA — Fundamental Duties",
+    "kind": "operative",
+    "text": "It shall be the duty of every citizen of India—\n(a) to abide by the Constitution and respect its ideals and institutions, the National Flag and the National Anthem;\n(b) to cherish and follow the noble ideals which inspired our national struggle for freedom;\n(c) to uphold and protect the sovereignty, unity and integrity of India;\n(d) to defend the country and render national service when called upon to do so;\n(e) to promote harmony and the spirit of common brotherhood amongst all the people of India transcending religious, linguistic and regional or sectional diversities; to renounce practices derogatory to the dignity of women;\n(f) to value and preserve the rich heritage of our composite culture;\n(g) to protect and improve the natural environment including forests, lakes, rivers and wild life, and to have compassion for living creatures;\n(h) to develop the scientific temper, humanism and the spirit of inquiry and reform;\n(i) to safeguard public property and to abjure violence;\n(j) to strive towards excellence in all spheres of individual and collective activity so that the nation constantly rises to higher levels of endeavour and achievement;\n(k) who is a parent or guardian to provide opportunities for education to his child or, as the case may be, ward between the age of six and fourteen years.",
+    "notes": [
+      {
+        "kind": "amendment",
+        "text": "Part IVA (article 51A, clauses (a) to (j)) ins. by the Constitution (Forty-second Amendment) Act, 1976, s. 11 (w.e.f. 3-1-1977)."
+      },
+      {
+        "kind": "amendment",
+        "text": "Clause (k) ins. by the Constitution (Eighty-sixth Amendment) Act, 2002, s. 4 (w.e.f. 1-4-2010)."
+      }
+    ],
+    "pages": [
+      56,
+      56
+    ],
+    "source": "coi"
+  },
+  {
+    "addr": "coi/art300A",
+    "parent": null,
+    "law": "Constitution of India",
+    "label": "Art. 300A",
+    "title": "Persons not to be deprived of property save by authority of law",
+    "part": "Part XII — Finance, Property, Contracts and Suits",
+    "kind": "operative",
+    "text": "No person shall be deprived of his property save by authority of law.",
+    "notes": [
+      {
+        "kind": "amendment",
+        "text": "Chapter IV (Right to Property) and article 300A ins. by the Constitution (Forty-fourth Amendment) Act, 1978, s. 34 (w.e.f. 20-6-1979)."
+      }
+    ],
+    "pages": [
+      201,
+      201
+    ],
+    "source": "coi"
+  }
+]

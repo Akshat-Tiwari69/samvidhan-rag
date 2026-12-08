@@ -1,0 +1,114 @@
+[
+  {
+    "addr": "coverage/rent",
+    "parent": null,
+    "law": "Coverage map",
+    "label": "Not covered yet: rent and tenancy",
+    "title": "Rent, deposits and eviction",
+    "part": null,
+    "kind": "coverage",
+    "text": "Disputes between a tenant and a landlord, such as rent, the deposit or eviction, are decided under your state's rent law. These sources don't include state rent laws yet. On India Code, open \"States Laws\" at the top and pick your state.",
+    "notes": [],
+    "pages": [
+      0,
+      0
+    ],
+    "source": "ic_home"
+  },
+  {
+    "addr": "coverage/divorce",
+    "parent": null,
+    "law": "Coverage map",
+    "label": "Not covered yet: divorce",
+    "title": "Divorce, alimony and custody",
+    "part": null,
+    "kind": "coverage",
+    "text": "Divorce, alimony and child custody depend on the marriage law that applies to you, such as the Hindu Marriage Act, 1955, the Special Marriage Act, 1954, or your community's personal law. These sources don't include those laws yet. Free legal aid can tell you which law applies to you.",
+    "notes": [],
+    "pages": [
+      0,
+      0
+    ],
+    "source": "ic_home"
+  },
+  {
+    "addr": "coverage/consumer",
+    "parent": null,
+    "law": "Coverage map",
+    "label": "Not covered yet: consumer complaints",
+    "title": "Defective goods, bad service and refunds",
+    "part": null,
+    "kind": "coverage",
+    "text": "Complaints about defective goods, poor service, unfair trade practices or refused refunds go to a consumer commission under the Consumer Protection Act, 2019. These sources don't include that Act yet.",
+    "notes": [],
+    "pages": [
+      0,
+      0
+    ],
+    "source": "ic_cpa2019"
+  },
+  {
+    "addr": "coverage/theft-cheating",
+    "parent": null,
+    "law": "Coverage map",
+    "label": "Not covered yet: theft and cheating",
+    "title": "Theft, cheating and fraud",
+    "part": null,
+    "kind": "coverage",
+    "text": "Crimes such as theft, cheating and fraud are defined in India's criminal law. Which law applies depends on when the events happened: the Bharatiya Nyaya Sanhita, 2023 replaced the Indian Penal Code, 1860 on 1 July 2024. These sources don't include either law yet. Free legal aid can tell you which applies to you.",
+    "notes": [],
+    "pages": [
+      0,
+      0
+    ],
+    "source": "ic_home"
+  },
+  {
+    "addr": "coverage/fir",
+    "parent": null,
+    "law": "Coverage map",
+    "label": "Not covered yet: FIR and police complaints",
+    "title": "Filing an FIR",
+    "part": null,
+    "kind": "coverage",
+    "text": "How to file an FIR, and what to do if the police refuse to register it, is set out in India's criminal procedure law. Which procedure applies can depend on when the events happened and whether a case was already pending when the Bharatiya Nagarik Suraksha Sanhita, 2023 replaced the Code of Criminal Procedure, 1973 on 1 July 2024. These sources don't include either law yet. Free legal aid can tell you which applies to you.",
+    "notes": [],
+    "pages": [
+      0,
+      0
+    ],
+    "source": "ic_home"
+  },
+  {
+    "addr": "coverage/senior-citizens",
+    "parent": null,
+    "law": "Coverage map",
+    "label": "Not covered yet: senior citizens' maintenance",
+    "title": "Maintenance for parents and senior citizens",
+    "part": null,
+    "kind": "coverage",
+    "text": "Parents and senior citizens can claim maintenance from their children or relatives before a Maintenance Tribunal under the Maintenance and Welfare of Parents and Senior Citizens Act, 2007. These sources don't include that Act yet.",
+    "notes": [],
+    "pages": [
+      0,
+      0
+    ],
+    "source": "ic_mwpsc2007"
+  },
+  {
+    "addr": "coverage/domestic-violence",
+    "parent": null,
+    "law": "Coverage map",
+    "label": "Not covered yet: domestic violence",
+    "title": "Domestic violence and protection orders",
+    "part": null,
+    "kind": "coverage",
+    "text": "Protection from violence or abuse at home, including protection orders and the right to stay in the shared household, is under the Protection of Women from Domestic Violence Act, 2005. These sources don't include that Act yet.",
+    "notes": [],
+    "pages": [
+      0,
+      0
+    ],
+    "source": "ic_pwdva2005"
+  }
+]

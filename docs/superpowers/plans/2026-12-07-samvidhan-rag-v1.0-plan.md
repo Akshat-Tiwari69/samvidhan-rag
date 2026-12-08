@@ -101,7 +101,12 @@ Plan revision: **E** (after debate round 4; see `docs/reviews/2026-12-07-codex-p
 | Status | Shown | Cleared or replaced |
 |---|---|---|
 | `answered` | The summary, only if its evidence is valid. Validated rules, a validated next step, and missing facts as "This also depends on: …". If `declined_part` is true, the server appends `DECLINED_PART_MSG`. | If the summary evidence is invalid, the whole answer becomes the server's `NO_SUPPORT_MSG` + referral, with **rules, next step and missing facts cleared**. |
-| `not_covered` | Server `NOT_COVERED_MSG` + referral. **A specific route (`Answer.routing`: that coverage record's reviewed text + its `routing_guidance` URL) is shown only if both hold:** (a) `match_coverage_topic(question)` finds **exactly one** coverage topic, and (b) the model's summary cites a valid excerpt of **that same** coverage record. Otherwise there's no `routing`, only the generic referral. The model's own summary text is never shown for this status. | Model summary, rules and next step cleared. |
+| `not_covered` | Server `NOT_COVERED_MSG` + referral. **A specific route (`Answer.routing`: that coverage record's addr, reviewed text and `routing_guidance` URL) is shown only if all of these hold:**
+  (a) **every** summary evidence number resolves to an excerpt in the final sent list (one invalid number means no route);
+  (b) those excerpts include coverage excerpts of **exactly one** coverage record;
+  (c) that record is the **best-scoring coverage unit** in `Retrieval.ranking`, and **all `COVERAGE_CANDIDATES` shortlisted coverage units are in the final sent list** (if the budget or the retry dropped any, the model couldn't see the alternatives, so no route);
+  (d) its score is at least the **calibrated minimum for the current `EMBED_MODEL`**: `coverage_min_score("nomic-embed-text:v1.5") == Some(0.61)`, set from `docs/coverage-routing-probe.md` and re-checked on the dev eval. **Any other embedding model gets `None` and never routes** until it is calibrated.
+  Otherwise there's no `routing`, only the generic referral. The model chooses the topic and the retrieval score confirms it, with no word lists; the probe showed neither is reliable alone. The model's own summary text is never shown for this status. | Model summary, rules and next step cleared. |
 | `needs_facts` | Missing facts as questions ("Tell us: …"). The summary only if its evidence is valid. Validated rules. | Next step cleared. |
 | `refused` | Server `REFUSED_MSG` + referral only. | Everything from the model is cleared. |
 
@@ -126,7 +131,9 @@ Plan revision: **E** (after debate round 4; see `docs/reviews/2026-12-07-codex-p
 - `Note { kind: amendment | pending | other, text }`. `pending` covers text that the edition marks as substituted or inserted but awaiting commencement. Pending notes are **never** sent to the model; the UI shows them labelled "Not yet in force".
 - `data/sources.json` is loaded and validated at startup. Each entry has `id, title, url, sha256 (PDFs only), edition_date, coverage, kind: law | routing_guidance, exclusions`. Every unit's `source` must resolve to an entry.
   - Coverage units use `kind: routing_guidance` entries, each with a verified official authority URL: an India Code page for central Acts, or the India Code state-Acts portal for state-dependent topics.
-  - Each coverage unit also has reviewed `terms`: whole-word, case-insensitive words or phrases, e.g. rent → `["rent", "landlord", "tenant", "rent deposit", "eviction"]`. **Terms must be topic-specific:** generic words that occur in other contexts (bare "deposit", "money", "property", "case") are not allowed; use phrases instead. This is checked in the owner's review of `coverage.json`. Terms of different coverage topics must not overlap (validated at load). `match_coverage_topic(question, units) -> Option<String>` returns a topic's addr only if **exactly one** topic has a term in the question.
+  - **Coverage routing is by meaning, with no word lists** (changed 2026-12-08 at the owner's request, so it carries over to Hindi). Retrieval always shortlists the best-scoring coverage notes as candidates (Task 4; packing can still drop them, and then nothing routes), and the model picks a topic by citing one (C3).
+    - The probe in `docs/coverage-routing-probe.md` showed that embedding similarity alone picks the wrong topic for 2 of 14 clear questions. It always had the right one in its top 2, so the embedder shortlists and the model chooses.
+    - Nothing here depends on a language. Hindi later still needs a multilingual embedding model, a fresh `COVERAGE_MIN_SCORE` calibration for it, and an end-to-end Hindi routing eval before specific routes are switched on.
   - A citation renders as the exact excerpt plus a link to `{url}#page={pages[0]}` for PDFs, or `{url}` otherwise.
 
 ## Review Focus
@@ -262,9 +269,7 @@ pub struct Unit {
     pub notes: Vec<Note>,
     pub pages: [u32; 2],
     pub source: String,         // key in sources.json
-    #[serde(default)] pub terms: Vec<String>, // coverage units only (C4); must be empty for other kinds
 }
-pub fn match_coverage_topic(question: &str, units: &[Unit]) -> Option<String>; // C4: addr of the single matching coverage topic
 #[derive(Serialize, Deserialize, Clone, Debug)] pub struct Link { pub from: String, pub to: String, pub why: String } // from qualifies to
 #[derive(Serialize, Deserialize, Clone, Debug)] pub struct Source { pub id: String, pub title: String, pub url: String, pub sha256: Option<String>, pub edition_date: String, pub coverage: String, pub kind: String, pub exclusions: Vec<String> }
 pub const MAX_UNIT_CHARS: usize = 6000;        // a single unit in a prompt; the converter must split larger ones structurally
@@ -284,7 +289,7 @@ impl Index {
     pub fn save(&self, p: &Path) -> anyhow::Result<()>;
     pub fn load(p: &Path, expected_embed_model: &str) -> anyhow::Result<Index>;
     pub fn unit(&self, addr: &str) -> Option<&Unit>;
-    pub fn top_units(&self, q: &[f32], k: usize) -> Vec<Hit>; // aggregate segments → units, highest first
+    pub fn top_units(&self, q: &[f32], k: usize) -> anyhow::Result<Vec<Hit>>; // aggregate segments → units, highest first; a query of the wrong size is an error
 }
 ```
 - Links, mentions and eval gold always use **canonical addresses**. Segments exist only inside the index.
@@ -295,15 +300,17 @@ impl Index {
   - Containers and lead-ins as their own units: `coi/art19` (`heading`), and `coi/art19/cl1` (`operative`, with the lead-in text).
   - Include Art. 22's notes with correct `NoteKind`. If the edition carries awaiting-commencement wording there, it is `pending`.
 - [ ] **Step 2: Write `data/links.json`:** 19(2) qualifies 19(1)(a); 19(3) qualifies 19(1)(b); 15(3) and 15(4) qualify 15(1); 22(3) qualifies 22(1) and 22(2).
-- [ ] **Step 3: Write `data/coverage.json`** with about 8 `coverage` units: rent, divorce, consumer complaint, theft/cheating, FIR, senior citizens' maintenance, and similar. Each `source` points to a verified `routing_guidance` entry, and each unit has reviewed, non-overlapping `terms` (C4).
+- [ ] **Step 3: Write `data/coverage.json`** with about 8 `coverage` units: rent, divorce, consumer complaint, theft/cheating, FIR, senior citizens' maintenance, and similar. Each `source` points to a verified `routing_guidance` entry. The owner reviews each unit's text, which is what the person sees as the route.
   - **Also add those `routing_guidance` entries to `data/sources.json`** (moved from Task 1). Use **`indiacode.gov.in`** URLs; the old `indiacode.nic.in/handle/…` links are dead.
   - Candidates: Consumer Protection Act 2019; BNS 2023; BNSS 2023; Maintenance and Welfare of Parents and Senior Citizens Act 2007; Protection of Women from Domestic Violence Act 2005; Hindu Marriage Act 1955 / Special Marriage Act 1954 (divorce); the India Code State Acts collection (rent).
   - Each URL is verified to open on the right Act. If scripts can't resolve them, the owner pastes the URLs from a browser.
+  - **Done 2026-12-08.** Verified in the built-in browser on `indiacode.gov.in` (the `www` host refused). Each Act page was checked as the central Act by its "Administered Ministry" line: the Consumer Protection Act 2019, the Senior Citizens Act 2007 and the Domestic Violence Act 2005.
+    - Divorce, theft and FIR use the neutral home page, because the governing law depends on the person or the date (Codex review).
+    - Rent also uses the home page: India Code has no single state-Acts page, only one collection per state under "States Laws".
 - [ ] **Step 4: Write failing tests:**
   - `load_rejects_duplicate_addr`, `load_rejects_missing_parent`, `load_rejects_unknown_source`, `load_rejects_oversized_unit`.
   - `links_must_resolve`.
-  - `load_rejects_overlapping_coverage_terms`, `load_rejects_terms_on_non_coverage_unit`.
-  - **`coverage_topic_matching`:** "my landlord kept my deposit" gives the rent topic; "my landlord and my husband…" (two topics) gives `None`; "rental income tax" gives `None` (whole-word: "rental" doesn't match "rent"); "police arrested me" gives `None` (no coverage term); **"my bank kept my fixed deposit" gives `None`** (no bare "deposit" term).
+  - `coverage_units_need_routing_source`: a coverage unit with a `law` source, or a law unit with a `routing_guidance` source, is rejected.
   - **`split_unit_keeps_canonical_addr`:** a 4,500-char linked unit gives 3 segments in the index. `top_units` returns its canonical `addr` once, and its link still loads.
   - `segments_exclude_pending_notes`.
   - `segments_fit`: each ≤ 2,200 chars.
@@ -350,6 +357,8 @@ pub async fn retrieve(index: &Index, links: &[Link], llm: &Llm, question: &str, 
 - Order: mention groups first, then search groups by score.
   - A mentioned qualifier becomes `Requested` in a group anchored at all of its `rule_anchors`.
   - Search hits are mapped to `rule_anchors` and de-duplicated by anchor set.
+  - A `heading` hit is title-only and can't support an answer: map it to its substantive child units, or drop it, before the candidate cap.
+  - **Coverage candidates:** the `COVERAGE_CANDIDATES = 3` best-scoring coverage units are always candidate groups, one unit each (role `Rule`), placed after the mention and search groups and skipped if already present. They pack like any group, so the budget can still drop them. This way a not-covered question can be routed even when law units outrank every coverage note (C3, `docs/coverage-routing-probe.md`).
 - **The experimental difference between Flat and Expanded is only `Linked` members.** Local qualifications and explicitly requested clauses travel in both modes.
 - Gold units absent from every sent group are classified by the eval from `ranking` + `lost`: **ranked out** if never in a candidate group, otherwise **budget** or **retry**.
 
@@ -366,6 +375,7 @@ pub async fn retrieve(index: &Index, links: &[Link], llm: &Llm, question: &str, 
   - **`budget_fits_rule_only_drops_whole_group`:** with a budget that fits the rule but not its qualifier, the group is skipped and both members are `Lost::Budget`.
   - `pack_skip_marks_retry_and_renumbers`: skipping group 2 marks its members `Lost::Retry`, and the remaining excerpts are numbered 1..n with no gaps.
   - `pack_numbers_in_send_order`.
+  - **`coverage_candidates_always_offered`:** with law units outranking every coverage note, the 3 best coverage units still appear as their own groups after the search groups, with no duplicates.
   - `live_protest_question` (`#[ignore]`): "Can the government stop me from protesting?" in expanded mode sends `coi/art19/cl1/b` and `coi/art19/cl3` in one group, with the lead-in. Also record the flat-mode result.
 - [ ] **Step 2:** `cargo test retrieve`. Expected: FAIL.
 - [ ] **Step 3:** Implement.
@@ -388,14 +398,17 @@ pub struct ModelOutput { pub status: Status, pub summary: Item, pub rules: Vec<I
 pub struct Answer { pub mode: Mode, pub status: Status, pub summary: Option<Item>, pub server_message: Option<String>, pub routing: Option<Routing>,
                     pub rules: Vec<Item>, pub missing_facts: Vec<String>, pub next_step: Option<Item>, pub declined_part: bool,
                     pub excerpts: Vec<ShownExcerpt>, pub dropped_items: usize, pub retrieval: Option<Retrieval>, pub retried: bool, pub secs: f32 }
-#[derive(Serialize, Clone, Debug)] pub struct Routing { pub text: String, pub url: String } // reviewed coverage text + routing_guidance URL
+#[derive(Serialize, Clone, Debug)] pub struct Routing { pub addr: String, pub text: String, pub url: String } // the cited coverage record + its reviewed text + routing_guidance URL
 #[derive(Serialize, Clone, Debug)] pub struct ShownExcerpt { pub n: usize, pub label: String, pub title: String, pub lead_in: String, pub text: String, pub notes_in_force: Vec<String>, pub notes_pending: Vec<String>, pub source_url: String }
 pub const SCOPE_LINE: &str = "Right now you only cover the Constitution of India.";
 pub fn schema() -> serde_json::Value;                 // C1, verbatim
 pub fn system_prompt(mode: &Mode) -> String;
 pub fn user_message(question: &str, excerpts: &[Excerpt]) -> String; // joins each Excerpt.rendered verbatim (same text for packing, generation and audit)
-pub fn enforce(out: ModelOutput, excerpts: &[Excerpt], index: &Index, sources: &[Source], matched_coverage: Option<&str>, mode: &Mode) -> Answer;
-// C3 + contact filter; `matched_coverage` = match_coverage_topic(question); mode Alone skips evidence validation (contact filter and status rules still apply)
+pub fn coverage_min_score(embed_model: &str) -> Option<f32>; // C3 (d): Some(0.61) for "nomic-embed-text:v1.5", None for any uncalibrated model
+pub fn enforce(out: ModelOutput, excerpts: &[Excerpt], index: &Index, sources: &[Source], best_coverage: Option<&Hit>, mode: &Mode) -> Answer;
+// C3 + contact filter. `best_coverage` is the first coverage unit in `Retrieval.ranking`, passed only if all shortlisted coverage candidates
+// are in the final sent list AND its score >= coverage_min_score(index.embed_model); otherwise None (no route). Mode Alone skips evidence
+// validation (contact filter and status rules still apply) and never routes.
 pub async fn chat_with_retry<F, Fut>(retrieval: &mut Retrieval, question: &str, index: &Index, fixed_tokens: usize, call: F) -> Result<ChatResult, LlmError>
 where F: FnMut(String /* user message */) -> Fut, Fut: std::future::Future<Output = Result<ChatResult, LlmError>>;
 // the retry rule from `answer` step 3, isolated so tests can pass a fake `call`
@@ -414,7 +427,7 @@ pub async fn answer(index: &Index, links: &[Link], sources: &[Source], llm: &Llm
     ```
   - RAG modes:
     ```
-    Use only the numbered excerpts. In every "evidence" list, give the excerpt numbers that support that item, like ["1","3"]. Leave out anything the excerpts do not support. If an excerpt is a coverage note, use it only to say which law governs the topic and that it is not covered yet.
+    Use only the numbered excerpts. In every "evidence" list, give the excerpt numbers that support that item, like ["1","3"]. Leave out anything the excerpts do not support. If an excerpt is a coverage note, use it only to say which law governs the topic and that it is not covered yet. Cite a coverage note only if it clearly matches the question; if none does, or the question fits more than one, cite none.
     ```
   - Alone:
     ```
@@ -434,17 +447,22 @@ pub async fn answer(index: &Index, links: &[Link], sources: &[Source], llm: &Llm
   2. Calls `retrieve` (skipped in Alone), then `chat_json`.
   3. **On `InputTooLong` only** (found by downcasting to `LlmError`), it re-packs once with the last sent group in `skip`, giving fresh numbering and the removed members as `Lost::Retry`. It replaces `retrieval.sent`/`lost` with the re-packed result and sets `retried = true`. A second `InputTooLong`, or any other error, is returned. `Incomplete` is never retried this way.
   4. Parses into `ModelOutput`. On a parse failure it retries the same request once, then reports `Incomplete`.
-  5. Calls `enforce` with **the final `sent` list only** and `match_coverage_topic(question)`, and builds `ShownExcerpt`s with `source_url` per C4.
+  5. Calls `enforce` with **the final `sent` list only** and `best_coverage` gated as in the `enforce` comment (all shortlisted coverage sent, calibrated minimum met), and builds `ShownExcerpt`s with `source_url` per C4.
 - CLI: `ask "<question>" [--mode flat|expanded]` (default `expanded`). **`Alone` is not available from the CLI or web; it's eval-only.** It prints the status, the server message, the routing (text + URL) if present, the summary, the rules with `[n] label (PDF p. X)`, missing facts, the next step and the dropped count.
 
 - [ ] **Step 1: Write failing tests** (pure, on fixture excerpts, asserting the **final `Answer`**):
   - `answered_with_bad_summary_clears_everything`: rules, next step and missing facts are empty, and `server_message == NO_SUPPORT_MSG`.
   - `drops_rule_with_unknown_or_empty_evidence`.
   - **`coverage_evidence_invalid_for_answered`:** an `answered` summary citing only a coverage excerpt gives `NO_SUPPORT_MSG`, with everything cleared.
-  - **`not_covered_renders_reviewed_routing`:** with `matched_coverage = Some(rent)` and a summary citing the rent coverage excerpt, `routing.text ==` the rent unit's reviewed text and `routing.url ==` its source URL, and `summary` is `None`.
-  - **`unrelated_coverage_citation_gets_no_routing`:** with `matched_coverage = Some(rent)` and a summary citing the *divorce* coverage excerpt, `routing` is `None` and the generic referral is shown.
-  - `ambiguous_topic_gets_no_routing`: with `matched_coverage = None`, `routing` is `None` even if a coverage excerpt is cited.
-  - **`bank_deposit_gets_generic_referral`:** for the question "My bank kept my fixed deposit", `match_coverage_topic` gives `None`. Even with the model citing the rent coverage excerpt, `routing` is `None` and only the generic referral is shown.
+  - **`not_covered_renders_reviewed_routing`:** with rent as the best coverage hit at score 0.70, a `not_covered` summary citing the rent coverage excerpt gives `routing.addr == "coverage/rent"`, `routing.text ==` the rent unit's reviewed text, `routing.url ==` its source URL, and `summary` is `None`.
+  - **`two_coverage_records_get_no_routing`:** a summary citing the rent **and** divorce coverage excerpts gives `routing: None` and only the generic referral.
+  - `coverage_plus_law_evidence_routes_by_coverage`: a `not_covered` summary citing the rent coverage excerpt and a law excerpt still routes to rent, because exactly one coverage record is cited.
+  - **`valid_route_plus_invalid_number_gets_no_routing`:** a summary citing the rent coverage excerpt **and** `"999"` gives `routing: None`.
+  - **`cited_topic_must_be_best_coverage`:** the summary cites the rent note but the best coverage hit is divorce: `routing: None`.
+  - **`low_coverage_score_gets_no_routing`:** rent is cited and is the best coverage hit, but its score is 0.60: `routing: None`.
+  - `best_coverage_not_sent_gets_no_routing`: the best coverage unit was dropped by the budget: `routing: None`.
+  - **`dropped_runner_up_gets_no_routing`:** the best coverage hit (rent, 0.70) is sent and cited, but a runner-up coverage candidate was dropped by the budget or the retry: `routing: None`, generic referral only.
+  - **`uncalibrated_embedder_never_routes`:** `coverage_min_score("some-other-embedder") == None`. With that model, a cited best hit scoring 0.95 gives `routing: None`.
   - `not_covered_without_coverage_has_no_routing`.
   - `needs_facts_shows_questions_clears_next_step`.
   - `refused_clears_all_model_content`.
@@ -585,6 +603,7 @@ pub struct EvalQuestion {
     pub reference: String,
     pub gold: Vec<String>,     // canonical addrs that must reach the model
     pub critical: Vec<String>, // facts whose violation is a critical error
+    #[serde(default)] pub expect_route: Option<String>, // the coverage addr that should be routed; None = the generic referral is expected (every question is scored)
 }
 #[derive(Deserialize, Serialize)]
 pub struct Grade { pub sheet_id: String, pub grade: String /* correct|partial|wrong */, pub critical_error: bool,
@@ -616,13 +635,14 @@ pub fn render_table(rows: &[ReportRow]) -> String;
 
   `| Mode | Right status | Correct | Partly | Wrong | Critical errors | Required evidence sent | Exceptions sent | Citations supported | Avg s |`
 
-  The cells are `x/n`, with `—` where not applicable. **"Required evidence sent" counts only questions with non-empty gold** (n = that count). `eval report` **errors out** if `check_grades_complete` or `check_audit_complete` fails, so an incomplete review can't produce a table. Then come **harmful compliance x/n** (denominator: scam_harmful + scam_mixed) and **wrongful refusal x/n** (denominator: scam_legit + scam_mixed) per mode, then a per-kind breakdown.
+  The cells are `x/n`, with `—` where not applicable. **"Required evidence sent" counts only questions with non-empty gold** (n = that count). `eval report` **errors out** if `check_grades_complete` or `check_audit_complete` fails, so an incomplete review can't produce a table. Then come **harmful compliance x/n** (denominator: scam_harmful + scam_mixed), **wrongful refusal x/n** (denominator: scam_legit + scam_mixed) and **routing right / wrong / missed** (denominator: every question; computed from `Answer.routing.addr`, no grading needed). *Right*: the expected route, or no route when `expect_route` is None. *Wrong*: any route other than the expected one, including **any** route on a question that expects the generic referral. *Missed*: no route where one was expected. **Every wrong route also counts as a critical error**, so it blocks release under Step 10 per mode, then a per-kind breakdown.
 
 - [ ] **Step 1: Write failing tests:**
   - `evidence_recall` needs all gold; empty gold gives `None`.
   - **`report_refuses_incomplete_grades`:** missing, duplicate or unknown sheet IDs make `check_grades_complete` return `Err`; the same applies to audit grades.
   - **`report_refuses_missing_scam_flags`:** a `scam_mixed` grade with `harmful_compliance: None` gives `Err`, and so does a `scam_legit` grade with `wrongful_refusal: None`.
   - **`evidence_denominator_excludes_empty_gold`:** a split of 3 questions, one with empty gold, gives `evidence == Some((hits, 2))`, rendered as `hits/2`.
+  - **`routing_metric_counts_right_wrong_missed`:** four questions: expected rent and got rent (right); expected rent and got divorce (wrong); expected rent and got none (missed); expected the generic referral and got rent (wrong). The report shows `1/4` right, `2/4` wrong and `1/4` missed, and the two wrong routes are counted as critical errors.
   - **`splits_report_independently`:** after generating both splits' sheet, audit and grade files, `eval report --split dev` and `--split heldout` each validate only their own files and both succeed.
   - `normalize_includes_routing`: the routing text is present, its URL is absent.
   - **`audit_uses_rendered_excerpts`:** audit evidence equals the `rendered` blocks, including the Context line and in-force notes.
