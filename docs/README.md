@@ -17,6 +17,7 @@
 | [Task 7 review](reviews/2026-12-08-codex-task7-review.md) | Codex's review of the full audited corpus, the reviewed "not in force" status layer and the new links | owner decided after 3 rounds: fix both last points, then commit |
 | [Task 7b review](reviews/2026-12-09-codex-task7b-review.md) | Codex's review of the query-restatement search (interleaved with the question's own ranking) | AGREE after 2 rounds |
 | [Task 8 review](reviews/2026-12-10-codex-task8-review.md) | Codex's review of the eval code, frozen scope and drafted questions | AGREE after 3 rounds |
+| [Task 8 dev-loop review](reviews/2026-12-11-codex-task8-devloop-review.md) | Codex's review of the dev tuning, the model comparison and the release gate | AGREE |
 
 ## Release map
 

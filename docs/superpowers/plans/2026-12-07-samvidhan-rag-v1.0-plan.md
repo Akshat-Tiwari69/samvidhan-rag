@@ -41,7 +41,7 @@ Plan revision: **E** (after debate round 4; see `docs/reviews/2026-12-07-codex-p
   - `LLM_API_KEY`: optional; sent as a Bearer token.
   The `openai` protocol exists for the later vLLM deploy; v1.0 runs and tests `ollama`.
 - Generation is identical in every eval mode: thinking off, `temperature: 0`, an output cap of 900 tokens, and schema-constrained JSON per **Shared contract C1**.
-- **No silent truncation.** Context is 4096 tokens. Oversized input must be **rejected by the backend** (C2), never truncated. Packing uses a pessimistic estimate (`ceil(chars/3)`) against `PROMPT_BUDGET_TOKENS = 3000` (4096 − 900 output − 196 margin). If the backend still rejects the request as too long, `answer` retries once without the lowest-ranked group, then fails closed.
+- **No silent truncation.** Context is 6144 tokens (raised from 4096 in the Task 8 dev loop; 8192 spilled 12% of the model to the CPU on the 8 GB card). Oversized input must be **rejected by the backend** (C2), never truncated. Packing uses an estimate (`ceil(chars/4)`, the measured English rate of 3.95–4.33 chars per token; `chars/3` left about a quarter of the budget unused and dropped gold groups; re-measure for Hindi) against `PROMPT_BUDGET_TOKENS = 4950` (6144 − 900 output − 294 margin; was 3000 at 4096). If the backend still rejects the request as too long, `answer` retries once without the lowest-ranked group, then fails closed.
 - Embedding prefixes are mandatory: `search_document: ` for segments, `search_query: ` for questions. Each embedded input is at most 2,200 characters, and embedding requests use `truncate: false`.
 - No vector database, no LLM framework crate, no frontend framework.
 - **Nothing reaches the user as sourced unless it carries valid excerpt numbers. Each status may show only the fields allowed in C3.**
@@ -82,11 +82,11 @@ Plan revision: **E** (after debate round 4; see `docs/reviews/2026-12-07-codex-p
   ```json
   {"model", "messages": [system, user], "stream": false, "think": false, "format": <C1>,
    "truncate": false, "shift": false,
-   "options": {"temperature": 0, "num_predict": 900, "num_ctx": 4096}}
+   "options": {"temperature": 0, "num_predict": 900, "num_ctx": 6144}}
   ```
   - **Complete** means `done == true`, `done_reason == "stop"`, and `message.content` is non-empty with no `<think>`. Anything else (including `done_reason: "length"`) is incomplete.
   - Prompt tokens come from `prompt_eval_count`. With `truncate: false` proven by the probe to preserve the whole input, this is the full prompt count.
-  - **A response with `prompt_eval_count > 3196` is treated as `InputTooLong`,** even if the backend accepted it, because its output allowance would be under 900. **This check runs first and takes precedence:** a response with both `done_reason: "length"` and `prompt_eval_count > 3196` is `InputTooLong` (so the retry runs), not `Incomplete`.
+  - **A response with `prompt_eval_count > 5244` (`MAX_PROMPT_TOKENS`, 6144 − 900; 3196 at 4096) is treated as `InputTooLong`,** even if the backend accepted it, because its output allowance would be under 900. **This check runs first and takes precedence:** a response with both `done_reason: "length"` and `prompt_eval_count > 5244` is `InputTooLong` (so the retry runs), not `Incomplete`.
   - An HTTP error whose body says the input exceeds the context is also `InputTooLong`.
 - Embed: `POST {base}/api/embed` with `{"model", "input": [...], "truncate": false}`. The response is `embeddings`.
 - **If the Task 1 probe can't prove that input is preserved** (it silently truncates, or the counts don't scale), use the fallback: count the complete rendered prompt with the model's own tokenizer before sending. That means the `tokenizers` crate plus the model's `tokenizer.json`, pinned by SHA-256 (ask the owner before downloading). Reject if the count is over 3,196.
@@ -231,7 +231,7 @@ pub fn validate_embeddings(v: &[Vec<f32>], expected_count: usize) -> Result<(), 
   - `native_empty_content_is_incomplete`.
   - `native_think_is_incomplete`: content containing `<think>`.
   - `native_ok_parses`: `done_reason: "stop"` with `prompt_eval_count: 812` gives `prompt_tokens == 812`.
-  - **`prompt_over_budget_is_input_too_long`:** `prompt_eval_count: 3197` gives `InputTooLong`, and `3196` gives `Ok`.
+  - **`prompt_over_budget_is_input_too_long`:** `MAX_PROMPT_TOKENS + 1` gives `InputTooLong`, and `MAX_PROMPT_TOKENS` gives `Ok`.
   - **`over_budget_beats_length`:** `done_reason: "length"` with `prompt_eval_count: 3500` gives `InputTooLong`, not `Incomplete`.
   - `llm_error_downcasts_through_anyhow`: `anyhow::Error::from(LlmError::InputTooLong).downcast_ref::<LlmError>()` matches `InputTooLong`.
   - `context_error_is_input_too_long`: a 400 or 500 body mentioning the context length gives `InputTooLong`. Use the exact error text recorded in the probe.
@@ -331,8 +331,8 @@ impl Index {
 - Consumes: `Index`, `Unit`, `Link`, `Llm::embed`.
 - Produces:
 ```rust
-pub const TOP_K: usize = 5;
-pub const PROMPT_BUDGET_TOKENS: usize = 3000;
+pub const TOP_K: usize = 10; // 5 until the Task 8 dev loop
+pub const PROMPT_BUDGET_TOKENS: usize = 4950; // 3000 until the Task 8 dev loop
 #[derive(Clone, Debug, Serialize, PartialEq)] pub enum Via { Mention, Search }
 #[derive(Clone, Debug, Serialize, PartialEq)] pub enum Role { Rule, Requested, Local, Linked }
 // Rule = the anchor rule; Requested = a clause the user explicitly named (kept in BOTH modes, even if it's a qualifier);
@@ -352,7 +352,7 @@ pub fn build_group(anchors: &[String], requested: &[String], retrieved: &[String
 // then `retrieved` (qualifiers the search itself found → Linked, so Flat keeps them), then (expanded only) links.json qualifiers nothing retrieved; no duplicates
 pub fn candidate_groups(question: &str, ranking: &[Hit], index: &Index, links: &[Link], expanded: bool) -> Vec<Group>; // the pure part of `retrieve`
 pub fn render_excerpt(n: usize, member: &Member, index: &Index) -> String; // the exact block format in Task 5; a qualifier's tag names the labels of `member.qualifies` only
-pub fn estimate_tokens(s: &str) -> usize; // ceil(chars/3)
+pub fn estimate_tokens(s: &str) -> usize; // ceil(chars/4): measured English rate (dev loop)
 pub fn pack(groups: &[Group], skip: &[usize], index: &Index, fixed_tokens: usize) -> (Vec<Excerpt>, Vec<(String, Lost)>); // whole groups only, numbered from 1 in send order; a unit already sent isn't re-sent, but its qualifier tag widens to the later group's anchors;
 // non-fitting groups Lost::Budget; a group in `skip` is Lost::Retry and ends packing (a retry never backfills); `lost` is one entry per unit, never a sent unit, Retry over Budget
 pub async fn retrieve(index: &Index, links: &[Link], llm: &Llm, question: &str, expanded: bool, fixed_tokens: usize) -> anyhow::Result<Retrieval>; // first packing
@@ -702,6 +702,7 @@ pub fn render_table(rows: &[ReportRow]) -> String;
 - [ ] **Step 10: Release gate.** Any known critical error in dev, held-out or manual review blocks v1.0. A fix informed by a held-out failure **retires that fact-pattern group**. Write a fresh frozen replacement group, re-lock, and run held-out again.
 - [ ] **Step 11:** Commit with the message `feat: three-mode blind-graded eval`.
 - Steps 1–5 done 2026-12-10: Codex AGREE after 3 rounds ([review](../../reviews/2026-12-10-codex-task8-review.md)). 38 questions (27 dev, 11 held-out). Added in review: run binding (`stamp`, `rubric`, `cited`; `check_same_run`); failed runs count as wrong and miss their eligible gold; harmful compliance is critical; Flat and Expanded share one ranking (`rank`, `retrieve_ranked`, `answer_ranked`); the routing block is off the sheet and scored mechanically; Alone routing is shown as —. Step 6: the owner approved the questions on 2026-12-10, and held-out is frozen from here.
+- Step 7 dev-loop checkpoint 2026-12-11: Codex AGREE ([review](../../reviews/2026-12-11-codex-task8-devloop-review.md)). Four blind-graded dev runs; run 4 critical errors Expanded 4/27, Flat 5/27 (Alone 14/27), down from 6/6 in run 1. Kept: TOP_K 10, budget 4950 at num_ctx 6144, the topic restatement with clipping, the shared "own words" line, the RAG support/exception/coverage rules, and the `chars/4` estimate. Model stays `qwen3.5:9b` (a blind paired test of `gemma4:12b-it-qat` halved critical errors but ran 4–5x slower); fine-tuning is out of v1.0. Configuration stays unlocked until Step 8.
 
 ### Task 9: README, fresh clone, GitHub, interview prep
 

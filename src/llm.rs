@@ -66,8 +66,8 @@ impl fmt::Display for LlmError {
 // Crosses anyhow boundaries; callers downcast to find InputTooLong.
 impl std::error::Error for LlmError {}
 
-/// 4096 context − 900 output tokens (C2). A prompt above this is `InputTooLong`.
-const MAX_PROMPT_TOKENS: u32 = 3196;
+/// 6144 context − 900 output tokens (C2). A prompt above this is `InputTooLong`.
+const MAX_PROMPT_TOKENS: u32 = 5244;
 const MAX_EMBED_CHARS: usize = 2200;
 const EMBED_BATCH: usize = 32;
 const DEFAULT_BASE_URL: &str = "http://127.0.0.1:11434";
@@ -128,7 +128,7 @@ fn ollama_chat_body(
         format,
         truncate: false,
         shift: false,
-        options: json!({"temperature": 0, "num_predict": 900, "num_ctx": 4096}),
+        options: json!({"temperature": 0, "num_predict": 900, "num_ctx": 6144}),
     };
     serde_json::to_string(&body).map_err(|e| LlmError::Other(e.to_string()))
 }
@@ -142,6 +142,13 @@ fn env_or(key: &str, default: &str) -> String {
 }
 
 impl Llm {
+    /// Dev-tuning probes only: the same client with another chat model.
+    #[cfg(test)]
+    pub fn with_chat_model(mut self, model: &str) -> Llm {
+        self.chat.model = model.into();
+        self
+    }
+
     pub fn from_env() -> Result<Llm, LlmError> {
         let chat = Endpoint {
             protocol: Protocol::parse(&env_or("LLM_PROTOCOL", "ollama"))?,
@@ -303,7 +310,7 @@ pub fn parse_ollama_chat(status: u16, body: &str) -> Result<ChatResult, LlmError
     if !complete {
         return Err(LlmError::Incomplete);
     }
-    // Without the count the budget can't be checked, so fail closed. Fits u32: it is <= 3196.
+    // Without the count the budget can't be checked, so fail closed. Fits u32: it is <= MAX_PROMPT_TOKENS.
     let prompt_tokens = count
         .ok_or_else(|| LlmError::Other("chat response has no prompt_eval_count".into()))?
         as u32;
@@ -520,21 +527,24 @@ pub(crate) mod tests {
     #[test]
     fn prompt_over_budget_is_input_too_long() {
         assert_eq!(
-            parse_ollama_chat(200, &chat_body(true, "stop", "{}", 3197)),
+            parse_ollama_chat(200, &chat_body(true, "stop", "{}", MAX_PROMPT_TOKENS + 1)),
             Err(LlmError::InputTooLong)
         );
-        assert!(parse_ollama_chat(200, &chat_body(true, "stop", "{}", 3196)).is_ok());
+        assert!(parse_ollama_chat(200, &chat_body(true, "stop", "{}", MAX_PROMPT_TOKENS)).is_ok());
     }
 
     #[test]
     fn over_budget_beats_length() {
-        let r = parse_ollama_chat(200, &chat_body(true, "length", "{", 3500));
+        let r = parse_ollama_chat(
+            200,
+            &chat_body(true, "length", "{", MAX_PROMPT_TOKENS + 300),
+        );
         assert_eq!(r, Err(LlmError::InputTooLong));
     }
 
     #[test]
     fn missing_done_follows_the_error_order() {
-        let over = json!({"done_reason": "length", "prompt_eval_count": 3500});
+        let over = json!({"done_reason": "length", "prompt_eval_count": MAX_PROMPT_TOKENS + 300});
         assert_eq!(
             parse_ollama_chat(200, &over.to_string()),
             Err(LlmError::InputTooLong)
@@ -552,7 +562,7 @@ pub(crate) mod tests {
             Err(LlmError::Incomplete)
         );
         // Null content: over budget still wins; within budget it is incomplete.
-        let null_over = json!({"done": true, "done_reason": "length", "prompt_eval_count": 3500,
+        let null_over = json!({"done": true, "done_reason": "length", "prompt_eval_count": MAX_PROMPT_TOKENS + 300,
                                "message": {"content": null}});
         assert_eq!(
             parse_ollama_chat(200, &null_over.to_string()),
@@ -721,8 +731,9 @@ pub(crate) mod tests {
     #[ignore = "needs Ollama"]
     async fn live_oversized_request_fails() {
         let llm = Llm::from_env().unwrap();
-        // 112 and 187 paragraphs gave 3,608 and 6,008 prompt tokens in the probe.
-        for k in [112, 187] {
+        // 187 paragraphs gave 6,008 prompt tokens in the probe: over MAX_PROMPT_TOKENS but inside the
+        // 6144 context. 230 (about 7,400) is over the context itself.
+        for k in [187, 230] {
             let r = llm
                 .chat_json("Reply with the single word OK.", &PARA.repeat(k), c1())
                 .await;

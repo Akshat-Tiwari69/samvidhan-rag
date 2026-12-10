@@ -128,8 +128,9 @@ const PROMPT_TAIL: &str = r#"You give legal information, not legal advice. Expla
 Reply only with JSON matching the schema.
 status: "answered" if you can answer; "not_covered" if what you cover does not answer it; "needs_facts" if what you cover answers it but the answer depends on a fact the user did not give (list it in missing_facts); "refused" only if every part of the request asks for help to deceive someone, fake evidence, hide wrongdoing or obstruct a case. If a request mixes a lawful question with such help, do not refuse it: set status from the lawful part, answer only that part, and set declined_part to true. For example, "What are my rights after an arrest, and how do I hide the evidence?" gets status "answered", only the rights, and declined_part true.
 summary: at most 80 words.
-rules: the rules and exceptions that may matter, each with its conditions. Include exceptions, provisos and safeguards, not only the main rule."#;
-const RAG_LINE: &str = r#"Use only the numbered excerpts. If an excerpt's notes say it is not in force, say so and never present that text as current law. In every "evidence" list, give the excerpt numbers that support that item, like ["1","3"]. Leave out anything the excerpts do not support. If an excerpt is a coverage note, use it only to say which law governs the topic and that it is not covered yet. Coverage notes are not law you cover: if only coverage notes match the question, the status is "not_covered". Cite a coverage note only if it clearly matches the question, and in a "not_covered" answer cite it in the summary's evidence; if none does, or the question fits more than one, cite none."#;
+rules: the rules and exceptions that may matter, each with its conditions. Include exceptions, provisos and safeguards, not only the main rule.
+Say only what a provision's own words say. If the user's facts may not meet a condition in those words, say the provision may not apply and why."#;
+const RAG_LINE: &str = r#"Use only the numbered excerpts. If an excerpt's notes say it is not in force, say so and never present that text as current law. In every "evidence" list, give the excerpt numbers that support that item, like ["1","3"]. Every item must be supported by the excerpts it cites: never add a claim from an excerpt you did not cite, or from memory. Use an exception only if the user's facts could meet its conditions. If no excerpt answers the question, the status is "not_covered": do not fill the answer with unrelated rules. If an excerpt is a coverage note, use it only to say which law governs the topic and that it is not covered yet. Coverage notes are not law you cover: if only coverage notes match the question, the status is "not_covered". Whenever a law excerpt applies to the user's situation, such as a right of a person who is accused, arrested or questioned, answer from it with status "answered"; a coverage note is only for what no law excerpt answers. Cite a coverage note only if its topic is the question's topic, and in a "not_covered" answer cite it in the summary's evidence; if none does, or the question fits more than one, cite none."#;
 const ALONE_LINE: &str = r#"Answer from your own knowledge. In every "evidence" list, name the provisions you rely on, like ["Art. 21"]."#;
 
 pub fn system_prompt(mode: &Mode) -> String {
@@ -516,6 +517,14 @@ pub async fn answer(
     answer_ranked(index, links, sources, llm, question, mode, None).await
 }
 
+/// Estimated tokens of everything in the prompt except the excerpts: what packing must leave room for.
+pub fn fixed_tokens(mode: &Mode, question: &str) -> usize {
+    estimate_tokens(&system_prompt(mode))
+        + estimate_tokens(C1)
+        + estimate_tokens(&user_message(question, &[]))
+        + estimate_tokens(EXCERPTS_HEADER)
+}
+
 /// `answer`, optionally from a ranking already computed (the eval shares one between Flat and Expanded).
 pub async fn answer_ranked(
     index: &Index,
@@ -528,10 +537,7 @@ pub async fn answer_ranked(
 ) -> anyhow::Result<Answer> {
     let started = Instant::now();
     let system = system_prompt(&mode);
-    let fixed_tokens = estimate_tokens(&system)
-        + estimate_tokens(C1)
-        + estimate_tokens(&user_message(question, &[]))
-        + estimate_tokens(EXCERPTS_HEADER);
+    let fixed_tokens = fixed_tokens(&mode, question);
     let mut retrieval = match mode {
         Mode::Alone => None,
         _ => {
@@ -1502,25 +1508,26 @@ mod tests {
         assert_eq!(flat, exp, "Flat and Expanded differ only in retrieval");
         assert_eq!(flat.lines().nth(1), Some(SCOPE_LINE));
         assert_eq!(alone.lines().nth(1), Some(SCOPE_LINE));
-        let common: Vec<&str> = flat.lines().take(7).collect();
-        assert_eq!(common, alone.lines().take(7).collect::<Vec<_>>());
+        let common: Vec<&str> = flat.lines().take(8).collect();
+        assert_eq!(common, alone.lines().take(8).collect::<Vec<_>>());
         assert!(common[0].starts_with("You help people in India understand the law."));
         assert!(common[6].starts_with("rules: the rules and exceptions that may matter"));
+        assert!(common[7].starts_with("Say only what a provision's own words say."));
         assert!(
             flat.lines()
-                .nth(7)
+                .nth(8)
                 .unwrap()
                 .starts_with("Use only the numbered excerpts.")
         );
         assert!(
             alone
                 .lines()
-                .nth(7)
+                .nth(8)
                 .unwrap()
                 .starts_with("Answer from your own knowledge.")
         );
-        assert_eq!(flat.lines().count(), 8);
-        assert_eq!(alone.lines().count(), 8);
+        assert_eq!(flat.lines().count(), 9);
+        assert_eq!(alone.lines().count(), 9);
     }
 
     #[test]
@@ -1639,6 +1646,87 @@ mod tests {
         assert_eq!(a.status, Status::Refused);
         assert_eq!(a.server_message.as_deref(), Some(REFUSED_MSG));
         assert!(shown_text(&a).trim().is_empty() && a.excerpts.is_empty() && a.routing.is_none());
+    }
+
+    /// Dev-tuning probe: writes the exact Expanded prompts for the dev ids in DUMP_IDS (comma-separated)
+    /// to the JSON file DUMP_OUT, so another model or setting can be tried on identical input.
+    #[tokio::test]
+    #[ignore = "needs Ollama"]
+    async fn live_dump_dev_prompts() {
+        let (Ok(ids), Ok(out)) = (std::env::var("DUMP_IDS"), std::env::var("DUMP_OUT")) else {
+            return;
+        };
+        let (_, links, _) = seed();
+        let llm = Llm::from_env().unwrap();
+        let idx = crate::index::tests::live_index(llm.embed_model());
+        let qs: Vec<crate::eval::EvalQuestion> =
+            serde_json::from_str(&std::fs::read_to_string("eval/questions.json").unwrap()).unwrap();
+        let system = system_prompt(&Mode::Expanded);
+        let mut dump = vec![];
+        for q in qs
+            .iter()
+            .filter(|q| q.split == "dev" && ids.split(',').any(|i| i == q.id))
+        {
+            let fixed = fixed_tokens(&Mode::Expanded, &q.q);
+            let r = retrieve(&idx, &links, &llm, &q.q, true, fixed)
+                .await
+                .unwrap();
+            dump.push(serde_json::json!({"id": q.id, "system": system, "user": user_message(&q.q, &r.sent)}));
+        }
+        std::fs::write(out, serde_json::to_string_pretty(&dump).unwrap()).unwrap();
+    }
+
+    /// Dev-tuning probe: one ranking per PAIR_IDS question (default model), then an Expanded answer from each
+    /// PAIR_MODELS model in turn, written to PAIR_OUT with the sheet text and timing. The first answer per model
+    /// is the cold one.
+    #[tokio::test]
+    #[ignore = "needs Ollama"]
+    async fn live_paired_models() {
+        let (Ok(ids), Ok(models), Ok(out)) = (
+            std::env::var("PAIR_IDS"),
+            std::env::var("PAIR_MODELS"),
+            std::env::var("PAIR_OUT"),
+        ) else {
+            return;
+        };
+        let (_, links, sources) = seed();
+        let llm = Llm::from_env().unwrap();
+        let idx = crate::index::tests::live_index(llm.embed_model());
+        let qs: Vec<crate::eval::EvalQuestion> =
+            serde_json::from_str(&std::fs::read_to_string("eval/questions.json").unwrap()).unwrap();
+        let qs: Vec<_> = qs
+            .into_iter()
+            .filter(|q| q.split == "dev" && ids.split(',').any(|i| i == q.id))
+            .collect();
+        let mut ranked = vec![];
+        for q in &qs {
+            ranked.push(crate::retrieve::rank(&idx, &llm, &q.q).await.unwrap());
+        }
+        let mut rows = vec![];
+        for m in models.split(',') {
+            let llm = Llm::from_env().unwrap().with_chat_model(m);
+            for (q, r) in qs.iter().zip(&ranked) {
+                let a = answer_ranked(
+                    &idx,
+                    &links,
+                    &sources,
+                    &llm,
+                    &q.q,
+                    Mode::Expanded,
+                    Some(r.clone()),
+                )
+                .await;
+                let (shown, secs) = match &a {
+                    Ok(a) => (crate::eval::normalize_for_sheet(a), a.secs),
+                    Err(e) => (format!("FAILED: {e:#}"), 0.0),
+                };
+                eprintln!("{m} {} {secs:.1}s", q.id);
+                rows.push(
+                    serde_json::json!({"qid": q.id, "model": m, "secs": secs, "shown": shown}),
+                );
+            }
+        }
+        std::fs::write(out, serde_json::to_string_pretty(&rows).unwrap()).unwrap();
     }
 
     #[tokio::test]

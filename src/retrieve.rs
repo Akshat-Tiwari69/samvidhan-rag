@@ -9,8 +9,8 @@ use crate::index::{Hit, Index};
 use crate::llm::{Llm, LlmError};
 use crate::source::{Kind, Link, NoteKind, Unit};
 
-pub const TOP_K: usize = 5;
-pub const PROMPT_BUDGET_TOKENS: usize = 3000;
+pub const TOP_K: usize = 10;
+pub const PROMPT_BUDGET_TOKENS: usize = 4950;
 pub const COVERAGE_CANDIDATES: usize = 3;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -410,9 +410,11 @@ pub fn render_excerpt(n: usize, member: &Member, index: &Index) -> String {
     out
 }
 
-// ponytail: chars/3 overestimates English tokens on purpose; the model's prompt_eval_count is the real check.
+// ponytail: chars/4 is the measured English rate for qwen3.5 (3.95-4.33 chars per token over six full dev
+// prompts); chars/3 left about a quarter of the budget unused. The model's prompt_eval_count is the real
+// check (an overrun retries with the last group dropped). Hindi tokenizes far denser: re-measure before then.
 pub fn estimate_tokens(s: &str) -> usize {
-    s.chars().count().div_ceil(3)
+    s.chars().count().div_ceil(4)
 }
 
 /// Whole groups only, in order, numbered from 1 in send order. A member an earlier group already sent is
@@ -509,7 +511,7 @@ pub fn pack(
 }
 
 /// First packing for a question: embed, rank every unit, build candidate groups, pack.
-const RESTATE_PROMPT: &str = "Restate the user's question as one short sentence in the formal words the Constitution of India itself would use for the right or power involved. Do not answer it.";
+const RESTATE_PROMPT: &str = "Name the subjects of the Constitution of India that the user's question is about: the right, freedom, prohibition or power involved, and any limit or exception on it. Write two to four short phrases in the Constitution's own wording, separated by semicolons, with no Article numbers, under 200 characters. Do not answer the question.";
 const RESTATE_SCHEMA: &str =
     r#"{"type":"object","properties":{"restated":{"type":"string"}},"required":["restated"]}"#;
 const MAX_RESTATED_CHARS: usize = 400;
@@ -523,8 +525,29 @@ async fn restate(llm: &Llm, question: &str) -> Option<String> {
         .await
         .ok()?;
     let v: serde_json::Value = serde_json::from_str(&r.content).ok()?;
-    let s = v["restated"].as_str()?.trim();
-    (!s.is_empty() && s.chars().count() <= MAX_RESTATED_CHARS).then(|| s.to_string())
+    clip_restated(v["restated"].as_str()?)
+}
+
+/// The restatement as sent to search: whole if it fits MAX_RESTATED_CHARS, else its leading
+/// semicolon-separated phrases that fit (the model often runs long); None if not even one fits.
+fn clip_restated(s: &str) -> Option<String> {
+    let s = s.trim();
+    if s.chars().count() <= MAX_RESTATED_CHARS {
+        return (!s.is_empty()).then(|| s.to_string());
+    }
+    let mut out = String::new();
+    for p in s.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let next = if out.is_empty() {
+            p.to_string()
+        } else {
+            format!("{out}; {p}")
+        };
+        if next.chars().count() > MAX_RESTATED_CHARS {
+            break;
+        }
+        out = next;
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// The question's and the restatement's rankings interleaved, keeping each address's first hit. Their
@@ -638,6 +661,7 @@ pub async fn retrieve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::answer::Mode;
     use crate::source::tests::{data, unit};
     use crate::source::{Note, load_links, load_sources, load_units};
 
@@ -901,6 +925,21 @@ mod tests {
         let down =
             |_: Vec<String>| async { Err::<Vec<Vec<f32>>, _>(LlmError::Unreachable("x".into())) };
         assert!(embed_queries("q", Some("r".into()), down).await.is_err());
+    }
+
+    #[test]
+    fn long_restatement_keeps_leading_phrases() {
+        assert_eq!(clip_restated("  a; b  ").as_deref(), Some("a; b"));
+        let long = format!(
+            "{}; {}; {}",
+            "x".repeat(150),
+            "y".repeat(150),
+            "z".repeat(150)
+        );
+        let c = clip_restated(&long).unwrap();
+        assert_eq!(c, format!("{}; {}", "x".repeat(150), "y".repeat(150)));
+        assert!(clip_restated(&"w".repeat(MAX_RESTATED_CHARS + 1)).is_none());
+        assert!(clip_restated("   ").is_none());
     }
 
     #[test]
@@ -1331,12 +1370,18 @@ mod tests {
     #[test]
     fn search_takes_top_k_substantive_hits() {
         let (idx, links) = seed();
+        // TOP_K separate groups, then one more that must not be taken
         let ranking: Vec<Hit> = [
             "coi/art14",
             "coi/art15/cl1",
             "coi/art21",
             "coi/art21A",
-            "coi/art31",
+            "coi/art17",
+            "coi/art24",
+            "coi/art39A",
+            "coi/art326",
+            "coi/art25/cl1",
+            "coi/art23/cl1",
             "coi/art300A",
         ]
         .iter()
@@ -1400,6 +1445,73 @@ mod tests {
             "{}",
             rent.rendered
         );
+    }
+
+    /// Dev-tuning probe (dev split only): each gold unit's rank in the merged ranking, and whether its
+    /// group is a candidate in Flat. Prints a table; asserts nothing. Run with --nocapture.
+    #[tokio::test]
+    #[ignore = "needs Ollama"]
+    async fn live_dev_gold_ranks() {
+        let (_, links) = seed();
+        let llm = Llm::from_env().unwrap();
+        let idx = crate::index::tests::live_index(llm.embed_model());
+        let qs: Vec<crate::eval::EvalQuestion> =
+            serde_json::from_str(&std::fs::read_to_string("eval/questions.json").unwrap()).unwrap();
+        let (mut hits, mut exp_hits, mut total) = (0, 0, 0);
+        let (mut sent_hits, mut exp_sent_hits) = (0, 0);
+        let sent_of = |r: &Ranked, q: &str, expanded: bool| -> Vec<String> {
+            let mode = if expanded { Mode::Expanded } else { Mode::Flat };
+            let fixed = crate::answer::fixed_tokens(&mode, q);
+            retrieve_ranked(&idx, &links, q, r.clone(), expanded, fixed)
+                .sent
+                .into_iter()
+                .map(|e| e.addr)
+                .collect()
+        };
+        for q in qs.iter().filter(|q| q.split == "dev" && !q.gold.is_empty()) {
+            let r = rank(&idx, &llm, &q.q).await.unwrap();
+            let groups = candidate_groups(&q.q, &r.ranking, &idx, &links, false);
+            let cands: Vec<&str> = groups
+                .iter()
+                .flat_map(|g| g.members.iter().map(|m| m.addr.as_str()))
+                .collect();
+            let exp_groups = candidate_groups(&q.q, &r.ranking, &idx, &links, true);
+            let exp_cands: Vec<&str> = exp_groups
+                .iter()
+                .flat_map(|g| g.members.iter().map(|m| m.addr.as_str()))
+                .collect();
+            let sent = sent_of(&r, &q.q, false);
+            let exp_sent = sent_of(&r, &q.q, true);
+            let cells: Vec<String> = q
+                .gold
+                .iter()
+                .map(|g| {
+                    let pos = r.ranking.iter().position(|h| &h.addr == g).map(|p| p + 1);
+                    let ok = cands.contains(&g.as_str());
+                    total += 1;
+                    hits += usize::from(ok);
+                    exp_hits += usize::from(exp_cands.contains(&g.as_str()));
+                    let (s, es) = (sent.contains(g), exp_sent.contains(g));
+                    sent_hits += usize::from(s);
+                    exp_sent_hits += usize::from(es);
+                    format!(
+                        "{} #{}{}{}",
+                        g.trim_start_matches("coi/"),
+                        pos.unwrap_or(0),
+                        if ok { "" } else { " MISS" },
+                        match (s, es) {
+                            (true, true) => "",
+                            (false, true) => " unsentF",
+                            (true, false) => " unsentE",
+                            (false, false) => " UNSENT",
+                        }
+                    )
+                })
+                .collect();
+            println!("{} | {} | {:?}", q.id, cells.join(", "), r.restated);
+        }
+        println!("gold units in candidates: Flat {hits}/{total}, Expanded {exp_hits}/{total}");
+        println!("gold units sent: Flat {sent_hits}/{total}, Expanded {exp_sent_hits}/{total}");
     }
 
     #[tokio::test]
