@@ -573,14 +573,16 @@ where
     Ok((embed(vec![original]).await?, None))
 }
 
-pub async fn retrieve(
-    index: &Index,
-    links: &[Link],
-    llm: &Llm,
-    question: &str,
-    expanded: bool,
-    fixed_tokens: usize,
-) -> anyhow::Result<Retrieval> {
+/// The question's ranking over the whole index, before grouping and packing.
+#[derive(Clone)]
+pub struct Ranked {
+    pub restated: Option<String>,
+    pub ranking: Vec<Hit>,
+}
+
+/// Restates, embeds and ranks once. The eval shares one `Ranked` between Flat and Expanded so the linked
+/// qualifiers are the only difference between them.
+pub async fn rank(index: &Index, llm: &Llm, question: &str) -> anyhow::Result<Ranked> {
     let restated = restate(llm, question).await;
     let (q, restated) = embed_queries(question, restated, |texts| async move {
         llm.embed(&texts).await
@@ -591,16 +593,46 @@ pub async fn retrieve(
         Some(v) => merge_rankings(&original, &index.top_units(v, usize::MAX)?, index),
         None => original,
     };
+    Ok(Ranked { restated, ranking })
+}
+
+pub fn retrieve_ranked(
+    index: &Index,
+    links: &[Link],
+    question: &str,
+    ranked: Ranked,
+    expanded: bool,
+    fixed_tokens: usize,
+) -> Retrieval {
     // Mentions come from the user's own words only, never from the restatement.
-    let groups = candidate_groups(question, &ranking, index, links, expanded);
+    let groups = candidate_groups(question, &ranked.ranking, index, links, expanded);
     let (sent, lost) = pack(&groups, &[], index, fixed_tokens);
-    Ok(Retrieval {
-        restated,
-        ranking,
+    Retrieval {
+        restated: ranked.restated,
+        ranking: ranked.ranking,
         groups,
         sent,
         lost,
-    })
+    }
+}
+
+pub async fn retrieve(
+    index: &Index,
+    links: &[Link],
+    llm: &Llm,
+    question: &str,
+    expanded: bool,
+    fixed_tokens: usize,
+) -> anyhow::Result<Retrieval> {
+    let ranked = rank(index, llm, question).await?;
+    Ok(retrieve_ranked(
+        index,
+        links,
+        question,
+        ranked,
+        expanded,
+        fixed_tokens,
+    ))
 }
 
 #[cfg(test)]

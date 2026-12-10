@@ -10,7 +10,8 @@ use serde_json::Value;
 use crate::index::{Hit, Index};
 use crate::llm::{ChatResult, Llm, LlmError};
 use crate::retrieve::{
-    COVERAGE_CANDIDATES, Excerpt, Lost, Retrieval, estimate_tokens, lead_in, pack, retrieve,
+    COVERAGE_CANDIDATES, Excerpt, Lost, Ranked, Retrieval, estimate_tokens, lead_in, pack,
+    retrieve, retrieve_ranked,
 };
 use crate::source::{Kind, Link, NoteKind, Source, Unit};
 
@@ -50,7 +51,7 @@ pub struct ModelOutput {
     pub declined_part: bool,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     Alone,
     Flat,
@@ -363,7 +364,7 @@ pub fn enforce(
                     .is_some_and(|c| c.iter().all(|e| !is_coverage(&e.addr, index))))
     };
     let mut a = Answer {
-        mode: mode.clone(),
+        mode: *mode,
         status: out.status.clone(),
         summary: None,
         server_message: None,
@@ -512,6 +513,19 @@ pub async fn answer(
     question: &str,
     mode: Mode,
 ) -> anyhow::Result<Answer> {
+    answer_ranked(index, links, sources, llm, question, mode, None).await
+}
+
+/// `answer`, optionally from a ranking already computed (the eval shares one between Flat and Expanded).
+pub async fn answer_ranked(
+    index: &Index,
+    links: &[Link],
+    sources: &[Source],
+    llm: &Llm,
+    question: &str,
+    mode: Mode,
+    ranked: Option<Ranked>,
+) -> anyhow::Result<Answer> {
     let started = Instant::now();
     let system = system_prompt(&mode);
     let fixed_tokens = estimate_tokens(&system)
@@ -520,17 +534,13 @@ pub async fn answer(
         + estimate_tokens(EXCERPTS_HEADER);
     let mut retrieval = match mode {
         Mode::Alone => None,
-        _ => Some(
-            retrieve(
-                index,
-                links,
-                llm,
-                question,
-                mode == Mode::Expanded,
-                fixed_tokens,
-            )
-            .await?,
-        ),
+        _ => {
+            let expanded = mode == Mode::Expanded;
+            Some(match ranked {
+                Some(r) => retrieve_ranked(index, links, question, r, expanded, fixed_tokens),
+                None => retrieve(index, links, llm, question, expanded, fixed_tokens).await?,
+            })
+        }
     };
     let sent: Vec<Excerpt>;
     let first = match retrieval.as_mut() {

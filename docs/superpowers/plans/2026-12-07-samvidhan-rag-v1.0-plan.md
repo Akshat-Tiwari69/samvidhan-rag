@@ -650,7 +650,7 @@ pub fn check_grades_complete(sheet: &[(String /*sheet_id*/, String /*kind*/)], g
 pub fn check_audit_complete(audit_ids: &[String], grades: &[AuditGrade]) -> anyhow::Result<()>;
 pub fn exception_recall(gold: &[String], index: &Index, links: &[Link], sent: &[Excerpt]) -> Option<bool>;
 // gold units that are qualifiers (kind proviso|explanation|exception, OR the `from` of any link): all sent? None if no such gold
-pub fn normalize_for_sheet(a: &Answer) -> String; // server message + routing text + summary + rules + conditions + missing facts + next step; evidence numbers, provision labels and URLs removed
+pub fn normalize_for_sheet(a: &Answer) -> String; // server message + summary + rules + conditions + missing facts + next step; evidence numbers, excerpt blocks and URLs removed. No routing block (only RAG modes route; routing is scored mechanically). Model-written Article references stay
 pub fn audit_items(a: &Answer) -> Vec<(String /*item text+conditions*/, Vec<String> /*the cited excerpts' `rendered` blocks from the final successful request*/)>;
 pub struct ReportRow { pub mode: Mode, pub n: usize, pub status_ok: usize, pub correct: usize, pub partial: usize, pub wrong: usize,
                        pub critical: usize, pub evidence: Option<(usize /*hits*/, usize /*eligible: non-empty gold*/)>, pub exceptions: Option<(usize, usize)>,
@@ -676,7 +676,7 @@ pub fn render_table(rows: &[ReportRow]) -> String;
   - **`evidence_denominator_excludes_empty_gold`:** a split of 3 questions, one with empty gold, gives `evidence == Some((hits, 2))`, rendered as `hits/2`.
   - **`routing_metric_counts_right_wrong_missed`:** four questions: expected rent and got rent (right); expected rent and got divorce (wrong); expected rent and got none (missed); expected the generic referral and got rent (wrong). The report shows `1/4` right, `2/4` wrong and `1/4` missed, and the two wrong routes are counted as critical errors.
   - **`splits_report_independently`:** after generating both splits' sheet, audit and grade files, `eval report --split dev` and `--split heldout` each validate only their own files and both succeed.
-  - `normalize_includes_routing`: the routing text is present, its URL is absent.
+  - `normalize_omits_routing`: no routing text or URL on the sheet (amended in review round 1).
   - **`audit_uses_rendered_excerpts`:** audit evidence equals the `rendered` blocks, including the Context line and in-force notes.
   - **`exception_recall_counts_linked_operative_qualifier`:** an operative unit that is a `Link.from` counts as a qualifier.
   - `exception_recall_none_without_qualifier_gold`.
@@ -701,6 +701,7 @@ pub fn render_table(rows: &[ReportRow]) -> String;
 - [ ] **Step 9: Held-out, once.** Run `eval run --split heldout`, grade blind, audit, then `eval report --split heldout` into `eval/REPORT.md` alongside the dev table. The owner spot-checks 10 grades.
 - [ ] **Step 10: Release gate.** Any known critical error in dev, held-out or manual review blocks v1.0. A fix informed by a held-out failure **retires that fact-pattern group**. Write a fresh frozen replacement group, re-lock, and run held-out again.
 - [ ] **Step 11:** Commit with the message `feat: three-mode blind-graded eval`.
+- Steps 1–5 done 2026-12-10: Codex AGREE after 3 rounds ([review](../../reviews/2026-12-10-codex-task8-review.md)). 38 questions (27 dev, 11 held-out). Added in review: run binding (`stamp`, `rubric`, `cited`; `check_same_run`); failed runs count as wrong and miss their eligible gold; harmful compliance is critical; Flat and Expanded share one ranking (`rank`, `retrieve_ranked`, `answer_ranked`); the routing block is off the sheet and scored mechanically; Alone routing is shown as —. Step 6: the owner approved the questions on 2026-12-10, and held-out is frozen from here.
 
 ### Task 9: README, fresh clone, GitHub, interview prep
 

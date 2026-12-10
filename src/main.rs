@@ -7,6 +7,8 @@ use clap::{Parser, Subcommand};
 #[allow(dead_code)]
 mod answer;
 #[allow(dead_code)]
+mod eval;
+#[allow(dead_code)]
 mod index;
 #[allow(dead_code)]
 mod llm;
@@ -41,8 +43,25 @@ enum Command {
         #[arg(long, default_value_t = 3000)]
         port: u16,
     },
-    /// Run the three-mode evaluation
-    Eval,
+    /// Run the three-mode evaluation, or report a graded split
+    Eval {
+        #[command(subcommand)]
+        action: EvalAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum EvalAction {
+    /// Answer every question of a split in all three modes; write the blind sheet and the citation audit
+    Run {
+        #[arg(long, value_parser = ["dev", "heldout"])]
+        split: String,
+    },
+    /// Print the report for a fully graded split
+    Report {
+        #[arg(long, value_parser = ["dev", "heldout"])]
+        split: String,
+    },
 }
 
 #[tokio::main]
@@ -51,7 +70,15 @@ async fn main() -> anyhow::Result<()> {
         Command::Index => run_index().await,
         Command::Ask { question, mode } => run_ask(&question, &mode).await,
         Command::Serve { port } => run_serve(port).await,
-        Command::Eval => anyhow::bail!("`eval` arrives in Task 8"),
+        Command::Eval {
+            action: EvalAction::Run { split },
+        } => run_eval(&split).await,
+        Command::Eval {
+            action: EvalAction::Report { split },
+        } => {
+            print!("{}", eval::report(Path::new("eval"), &split)?);
+            Ok(())
+        }
     }
 }
 
@@ -97,6 +124,16 @@ async fn run_serve(port: u16) -> anyhow::Result<()> {
         help,
     };
     web::serve(std::sync::Arc::new(state), port).await
+}
+
+async fn run_eval(split: &str) -> anyhow::Result<()> {
+    let llm = llm::Llm::from_env()?;
+    let sources = source::load_sources(Path::new("data/sources.json"))?;
+    let idx = index::Index::load(&index_path(), llm.embed_model())?;
+    idx.ensure_current(&source::load_corpus(Path::new("data"), &sources)?)?;
+    answer::check_sources(&idx, &sources)?;
+    let links = source::load_links(Path::new("data/links.json"), &idx.units)?;
+    eval::run(Path::new("eval"), split, &idx, &links, &sources, &llm).await
 }
 
 async fn run_ask(question: &str, mode: &str) -> anyhow::Result<()> {

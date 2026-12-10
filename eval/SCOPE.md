@@ -14,7 +14,8 @@
 - Exploitation and children: 23, 24.
 - Religion: 25.
 - Remedies: 32, 226.
-- Property: 300A. Voting: 326. Free legal aid (directive): 39A.
+- Property: 300A. Voting: 326. Free legal aid (directive): 39A, with Article 37 (directives are not enforceable by courts).
+- Appointment of judges: 124(2), read with the status layer.
 - Status-layer cases: 370, 368(4)–(5), 124A–124C.
 
 ## Reviewed exception links
@@ -24,4 +25,4 @@
 Everything outside the Articles above, and any statute (BNS, BNSS, rent law, marriage law and others). Those should get the coverage route or the generic referral.
 
 ## Scoring note
-Routing happens only on `not_covered` answers in the RAG modes (`Alone` never routes). So a question with `expect_route` set always scores "missed" in `Alone`. The report reads routing per mode for that reason.
+Routing happens only on `not_covered` answers in the RAG modes. `Alone` never routes, so the report shows its routing cells as —. The routing block is kept off the blind sheet (it would show the mode) and is scored mechanically. Flat and Expanded share one ranking per question, so the linked qualifiers are the only difference between them.

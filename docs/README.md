@@ -16,6 +16,7 @@
 | [Task 6 review](reviews/2026-12-08-codex-task6-review.md) | Codex's review of the web UI, help directory and `serve`, plus live browser checks | code: no blockers after 3 rounds; 200% zoom passed (owner); Narrator pending |
 | [Task 7 review](reviews/2026-12-08-codex-task7-review.md) | Codex's review of the full audited corpus, the reviewed "not in force" status layer and the new links | owner decided after 3 rounds: fix both last points, then commit |
 | [Task 7b review](reviews/2026-12-09-codex-task7b-review.md) | Codex's review of the query-restatement search (interleaved with the question's own ranking) | AGREE after 2 rounds |
+| [Task 8 review](reviews/2026-12-10-codex-task8-review.md) | Codex's review of the eval code, frozen scope and drafted questions | AGREE after 3 rounds |
 
 ## Release map
 
