@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::index::{Hit, Index};
 use crate::llm::{Llm, LlmError};
-use crate::source::{Kind, Link, NoteKind, Unit};
+use crate::source::{Kind, Link, LinkKind, NoteKind, Unit};
 
 pub const TOP_K: usize = 10;
 pub const PROMPT_BUDGET_TOKENS: usize = 4950;
@@ -20,13 +20,16 @@ pub enum Via {
 }
 
 /// Rule = an anchor rule; Requested = a clause the user named (both modes, even a qualifier);
-/// Local = a child proviso/explanation/exception (both modes); Linked = a links.json qualifier (Expanded only).
+/// Local = a child proviso/explanation/exception (both modes); Linked = a links.json qualifier or scope link
+/// (Expanded only, or found by search); Related = a companion link (Expanded only).
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub enum Role {
     Rule,
     Requested,
     Local,
     Linked,
+    /// A companion-linked protection (Expanded only); `qualifies` names the rules it is related to.
+    Related,
 }
 
 /// `qualifies` = the anchors this member actually qualifies; empty for a rule.
@@ -153,7 +156,7 @@ pub fn resolve_mentions(question: &str, index: &Index) -> Vec<String> {
 pub fn rule_anchors(addr: &str, index: &Index, links: &[Link]) -> Vec<String> {
     let targets: Vec<String> = links
         .iter()
-        .filter(|l| l.from == addr)
+        .filter(|l| l.from == addr && l.kind == LinkKind::Qualifier)
         .map(|l| l.to.clone())
         .collect();
     if !targets.is_empty() {
@@ -191,6 +194,24 @@ pub fn lead_in(addr: &str, index: &Index) -> String {
     parts.join(" ")
 }
 
+/// `a`'s local children (explanations, provisos) not already in `members`, each tagged as qualifying `a`.
+fn push_locals(members: &mut Vec<Member>, index: &Index, a: &str) {
+    for c in index
+        .units
+        .iter()
+        .filter(|c| c.parent.as_deref() == Some(a) && is_local(&c.kind))
+    {
+        if members.iter().any(|m| m.addr == c.addr) {
+            continue;
+        }
+        members.push(Member {
+            addr: c.addr.clone(),
+            role: Role::Local,
+            qualifies: vec![a.to_string()],
+        });
+    }
+}
+
 /// Members, in the same order in both modes: each anchor (Rule) with its Local children, then the clauses
 /// the user named (Requested), then qualifiers the search itself found (Linked, so Flat keeps them too), and
 /// last, in Expanded only, the links.json qualifiers nothing retrieved. No duplicates.
@@ -208,7 +229,7 @@ pub fn build_group(
     let qualifies = |addr: &str| -> Vec<String> {
         links
             .iter()
-            .filter(|l| l.from == addr && anchors.contains(&l.to))
+            .filter(|l| l.from == addr && l.kind != LinkKind::Companion && anchors.contains(&l.to))
             .map(|l| l.to.clone())
             .collect()
     };
@@ -219,17 +240,7 @@ pub fn build_group(
             role: Role::Rule,
             qualifies: vec![],
         });
-        for c in index
-            .units
-            .iter()
-            .filter(|c| c.parent.as_deref() == Some(a.as_str()) && is_local(&c.kind))
-        {
-            members.push(Member {
-                addr: c.addr.clone(),
-                role: Role::Local,
-                qualifies: vec![a.clone()],
-            });
-        }
+        push_locals(&mut members, index, a);
     }
     for r in requested {
         match members.iter_mut().find(|m| &m.addr == r) {
@@ -241,10 +252,12 @@ pub fn build_group(
             }),
         }
     }
-    let linked = retrieved
-        .iter()
-        .map(String::as_str)
-        .chain(links.iter().filter(|_| expanded).map(|l| l.from.as_str()));
+    let linked = retrieved.iter().map(String::as_str).chain(
+        links
+            .iter()
+            .filter(|l| expanded && l.kind != LinkKind::Companion)
+            .map(|l| l.from.as_str()),
+    );
     for r in linked {
         let q = qualifies(r);
         if !q.is_empty() && !members.iter().any(|m| m.addr == r) {
@@ -253,6 +266,26 @@ pub fn build_group(
                 role: Role::Linked,
                 qualifies: q,
             });
+        }
+    }
+    for l in links
+        .iter()
+        .filter(|l| expanded && l.kind == LinkKind::Companion && anchors.contains(&l.to))
+    {
+        match members.iter_mut().find(|m| m.addr == l.from) {
+            Some(m) if m.role == Role::Related && !m.qualifies.contains(&l.to) => {
+                m.qualifies.push(l.to.clone())
+            }
+            Some(_) => {}
+            None => {
+                members.push(Member {
+                    addr: l.from.clone(),
+                    role: Role::Related,
+                    qualifies: vec![l.to.clone()],
+                });
+                // A companion travels with its own explanations and provisos.
+                push_locals(&mut members, index, &l.from);
+            }
         }
     }
     Group {
@@ -368,13 +401,18 @@ pub fn render_excerpt(n: usize, member: &Member, index: &Index) -> String {
         _ if u.kind == Kind::Coverage => "coverage note".to_string(),
         Role::Rule => "rule".to_string(),
         Role::Requested => "requested".to_string(),
-        Role::Local | Role::Linked => {
+        Role::Local | Role::Linked | Role::Related => {
             let labels: Vec<&str> = member
                 .qualifies
                 .iter()
                 .map(|a| index.unit(a).map_or(a.as_str(), |r| r.label.as_str()))
                 .collect();
-            format!("qualifies {}", labels.join(", "))
+            let verb = if member.role == Role::Related {
+                "related to"
+            } else {
+                "qualifies"
+            };
+            format!("{verb} {}", labels.join(", "))
         }
     };
     let mut out = format!("[{n}] {} — {}{part} [{tag}]", u.label, u.title);
@@ -446,7 +484,7 @@ pub fn pack(
                 .iter()
                 .filter(|a| !old.qualifies.contains(a))
                 .collect();
-            if matches!(old.role, Role::Local | Role::Linked) && !extra.is_empty() {
+            if matches!(old.role, Role::Local | Role::Linked | Role::Related) && !extra.is_empty() {
                 let mut wide = old.clone();
                 wide.qualifies.extend(extra.into_iter().cloned());
                 let rendered = render_excerpt(sent[pos].0.n, &wide, index);
@@ -1070,6 +1108,146 @@ mod tests {
         assert_eq!(addrs(&g), ["coi/art19/cl1/b", "coi/art19/cl3"]);
         assert_eq!(g.members[1].role, Role::Linked);
         assert_eq!(g.members[1].qualifies, ["coi/art19/cl1/b"]);
+    }
+
+    #[test]
+    fn scope_hit_stays_its_own_rule() {
+        let (idx, links) = seed();
+        assert_eq!(rule_anchors("coi/art37", &idx, &links), ["coi/art37"]);
+        for expanded in [false, true] {
+            let groups = candidate_groups("q", &[hit("coi/art37", 0.9)], &idx, &links, expanded);
+            assert_eq!(groups[0].anchors, ["coi/art37"]);
+            assert_eq!(
+                addrs(&groups[0]),
+                ["coi/art37"],
+                "no Part IV rule rides along"
+            );
+        }
+        let groups = candidate_groups("What does Article 37 say?", &[], &idx, &links, true);
+        assert_eq!(groups[0].anchors, ["coi/art37"]);
+    }
+
+    #[test]
+    fn scope_link_sent_with_each_directive_principle_in_expanded() {
+        let (idx, links) = seed();
+        for rule in ["coi/art39A", "coi/art45"] {
+            let g = build_group(
+                &[rule.into()],
+                &[],
+                &[],
+                &idx,
+                &links,
+                true,
+                Via::Search,
+                None,
+            );
+            let m = g
+                .members
+                .iter()
+                .find(|m| m.addr == "coi/art37")
+                .expect(rule);
+            assert_eq!(
+                (m.role.clone(), m.qualifies.clone()),
+                (Role::Linked, vec![rule.to_string()])
+            );
+            let flat = build_group(
+                &[rule.into()],
+                &[],
+                &[],
+                &idx,
+                &links,
+                false,
+                Via::Search,
+                None,
+            );
+            assert_eq!(addrs(&flat), [rule]);
+        }
+        let groups = candidate_groups("q", &[hit("coi/art39A", 0.9)], &idx, &links, true);
+        let (sent, _) = pack(&groups, &[], &idx, 0);
+        assert_eq!(sent_addrs(&sent), ["coi/art39A", "coi/art37"]);
+        assert!(
+            sent[1].rendered.contains("[qualifies Art. 39A]"),
+            "{}",
+            sent[1].rendered
+        );
+    }
+
+    #[test]
+    fn companion_sent_one_hop_in_expanded_only() {
+        let (idx, links) = seed();
+        assert_eq!(rule_anchors("coi/art17", &idx, &links), ["coi/art17"]);
+        let g = build_group(
+            &["coi/art15/cl2".into()],
+            &[],
+            &[],
+            &idx,
+            &links,
+            true,
+            Via::Search,
+            None,
+        );
+        let m = g.members.iter().find(|m| m.addr == "coi/art17").unwrap();
+        assert_eq!(
+            (m.role.clone(), m.qualifies.clone()),
+            (Role::Related, vec!["coi/art15/cl2".to_string()])
+        );
+        let r = render_excerpt(2, m, &idx);
+        assert!(r.contains("[related to Art. 15(2)]"), "{r}");
+        let flat = build_group(
+            &["coi/art15/cl2".into()],
+            &[],
+            &[],
+            &idx,
+            &links,
+            false,
+            Via::Search,
+            None,
+        );
+        assert!(!addrs(&flat).contains(&"coi/art17"));
+        // 25(2) brings 17, but not 17's own companion 15(2): one hop.
+        let g = build_group(
+            &["coi/art25/cl2".into()],
+            &[],
+            &[],
+            &idx,
+            &links,
+            true,
+            Via::Search,
+            None,
+        );
+        assert!(addrs(&g).contains(&"coi/art17"));
+        assert!(!addrs(&g).contains(&"coi/art15/cl2"));
+        // 17 brings 25(2) with Explanation II, which widens "Hindus" in 25(2)(b).
+        let g = build_group(
+            &["coi/art17".into()],
+            &[],
+            &[],
+            &idx,
+            &links,
+            true,
+            Via::Search,
+            None,
+        );
+        let once = |sent: &[&str], a: &str| sent.iter().filter(|s| **s == a).count() == 1;
+        let sent = addrs(&g);
+        assert!(once(&sent, "coi/art25/cl2"), "{sent:?}");
+        assert!(once(&sent, "coi/art25/cl2/expl2"), "{sent:?}");
+        let groups = candidate_groups("q", &[hit("coi/art17", 0.9)], &idx, &links, true);
+        let (sent, _) = pack(&groups, &[], &idx, 0);
+        assert!(once(&sent_addrs(&sent), "coi/art25/cl2/expl2"));
+        // Named by the user as well: still sent once.
+        let g = build_group(
+            &["coi/art17".into()],
+            &["coi/art25/cl2/expl2".into()],
+            &[],
+            &idx,
+            &links,
+            true,
+            Via::Mention,
+            None,
+        );
+        let sent = addrs(&g);
+        assert!(once(&sent, "coi/art25/cl2/expl2"), "{sent:?}");
     }
 
     #[test]

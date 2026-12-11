@@ -53,13 +53,28 @@ pub struct Unit {
     pub source: String,
 }
 
-/// `from` qualifies `to`.
+/// A reviewed relation: `from` is sent with `to` (see `LinkKind`).
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)] // a typo or stale field in reviewed data fails loudly
 pub struct Link {
     pub from: String,
     pub to: String,
     pub why: String,
+    #[serde(default)]
+    pub kind: LinkKind,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkKind {
+    /// `from` is an exception or limit on `to`: a hit on `from` anchors `to`, and Expanded sends `from` with `to`.
+    #[default]
+    Qualifier,
+    /// `from` limits a whole class of rules (Art. 37 for Part IV): Expanded sends it with each `to`, but a hit
+    /// on `from` stays its own rule instead of anchoring every `to`.
+    Scope,
+    /// `from` is a related protection, not a limit: Expanded sends it with `to`, tagged as related, one hop only.
+    Companion,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -214,6 +229,21 @@ pub fn load_links(path: &Path, units: &[Unit]) -> anyhow::Result<Vec<Link>> {
             "duplicate link {} -> {}",
             l.from,
             l.to
+        );
+    }
+    // A companion is sent alone, without the qualifiers of its own rule.
+    let qualified: HashSet<&str> = links
+        .iter()
+        .filter(|l| l.kind == LinkKind::Qualifier)
+        .map(|l| l.to.as_str())
+        .collect();
+    for l in links.iter().filter(|l| l.kind == LinkKind::Companion) {
+        ensure!(
+            !qualified.contains(l.from.as_str()),
+            "companion {} -> {}: {} has qualifiers a companion would not send",
+            l.from,
+            l.to,
+            l.from
         );
     }
     Ok(links)
@@ -480,6 +510,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn companion_must_not_carry_a_qualified_rule() {
+        // 19(1) has a qualifier (19(2)); a companion would send it without that limit.
+        let units = vec![
+            unit("coi/art19/cl2", None, "x"),
+            unit("coi/art19/cl1", None, "y"),
+            unit("coi/art17", None, "z"),
+        ];
+        let bad = tmp_json(
+            "companion-qualified",
+            &serde_json::json!([
+                {"from": "coi/art19/cl2", "to": "coi/art19/cl1", "why": "w"},
+                {"from": "coi/art19/cl1", "to": "coi/art17", "why": "w", "kind": "companion"}
+            ]),
+        );
+        let e = format!("{:#}", load_links(&bad, &units).unwrap_err());
+        assert!(e.contains("coi/art19/cl1") && e.contains("qualif"), "{e}");
+    }
+
+    #[test]
     fn coverage_units_need_routing_source() {
         assert!(load("cov-ok", &[cov("coverage/rent")]).is_ok());
         let cov_on_law = Unit {
@@ -510,7 +559,7 @@ pub(crate) mod tests {
         let units = load_units(&[&corpus, &coverage], &sources).unwrap();
         assert!(units.iter().any(|u| u.addr == "coi/art19/cl1/b"));
         assert!(units.iter().filter(|u| u.kind == Kind::Coverage).count() >= 7);
-        assert_eq!(load_links(&data("links.json"), &units).unwrap().len(), 36);
+        assert_eq!(load_links(&data("links.json"), &units).unwrap().len(), 58);
     }
 
     #[test]

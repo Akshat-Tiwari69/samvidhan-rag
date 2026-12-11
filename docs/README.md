@@ -18,6 +18,7 @@
 | [Task 7b review](reviews/2026-12-09-codex-task7b-review.md) | Codex's review of the query-restatement search (interleaved with the question's own ranking) | AGREE after 2 rounds |
 | [Task 8 review](reviews/2026-12-10-codex-task8-review.md) | Codex's review of the eval code, frozen scope and drafted questions | AGREE after 3 rounds |
 | [Task 8 dev-loop review](reviews/2026-12-11-codex-task8-devloop-review.md) | Codex's review of the dev tuning, the model comparison and the release gate | AGREE |
+| [Task 8 dev run 5 review](reviews/2026-12-11-codex-task8-devloop-run5-review.md) | Codex's review of Expanded-only `ask`, scope and companion links, and dev run 5 | AGREE after 3 rounds; v1.0 blocked (3 critical) |
 
 ## Release map
 

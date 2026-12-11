@@ -31,13 +31,8 @@ enum Command {
     /// Build the vector index from the source units
     /// (data/constitution.json + data/coverage.json, with data/status.json; seed.json is a test fixture only)
     Index,
-    /// Ask one question on the command line
-    Ask {
-        question: String,
-        /// Retrieval mode (the model-alone baseline is eval-only)
-        #[arg(long, default_value = "expanded", value_parser = ["flat", "expanded"])]
-        mode: String,
-    },
+    /// Ask one question on the command line (Expanded retrieval; Flat and model-alone are eval-only)
+    Ask { question: String },
     /// Serve the web UI and API on 127.0.0.1
     Serve {
         #[arg(long, default_value_t = 3000)]
@@ -68,7 +63,7 @@ enum EvalAction {
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Index => run_index().await,
-        Command::Ask { question, mode } => run_ask(&question, &mode).await,
+        Command::Ask { question } => run_ask(&question).await,
         Command::Serve { port } => run_serve(port).await,
         Command::Eval {
             action: EvalAction::Run { split },
@@ -136,19 +131,22 @@ async fn run_eval(split: &str) -> anyhow::Result<()> {
     eval::run(Path::new("eval"), split, &idx, &links, &sources, &llm).await
 }
 
-async fn run_ask(question: &str, mode: &str) -> anyhow::Result<()> {
+async fn run_ask(question: &str) -> anyhow::Result<()> {
     let llm = llm::Llm::from_env()?;
     let sources = source::load_sources(Path::new("data/sources.json"))?;
     let idx = index::Index::load(&index_path(), llm.embed_model())?;
     idx.ensure_current(&source::load_corpus(Path::new("data"), &sources)?)?;
     answer::check_sources(&idx, &sources)?;
     let links = source::load_links(Path::new("data/links.json"), &idx.units)?;
-    let mode = if mode == "flat" {
-        answer::Mode::Flat
-    } else {
-        answer::Mode::Expanded
-    };
-    let a = answer::answer(&idx, &links, &sources, &llm, question, mode).await?;
+    let a = answer::answer(
+        &idx,
+        &links,
+        &sources,
+        &llm,
+        question,
+        answer::Mode::Expanded,
+    )
+    .await?;
     println!("{}", answer::render_text(&a, &idx));
     Ok(())
 }

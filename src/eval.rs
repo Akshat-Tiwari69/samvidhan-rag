@@ -15,7 +15,7 @@ use crate::answer::{Answer, Item, Mode, Status, answer_ranked, evidence_n};
 use crate::index::Index;
 use crate::llm::Llm;
 use crate::retrieve::{Excerpt, rank};
-use crate::source::{Kind, Link, Source};
+use crate::source::{Kind, Link, LinkKind, Source};
 
 pub const KINDS: [&str; 9] = [
     "everyday",
@@ -157,7 +157,9 @@ pub fn exception_recall(
     sent: &[Excerpt],
 ) -> Option<bool> {
     let qualifier = |a: &String| {
-        links.iter().any(|l| &l.from == a)
+        links
+            .iter()
+            .any(|l| &l.from == a && l.kind != LinkKind::Companion)
             || index.unit(a).is_some_and(|u| {
                 matches!(u.kind, Kind::Proviso | Kind::Explanation | Kind::Exception)
             })
@@ -918,6 +920,7 @@ mod tests {
             from: "coi/art1/cl2".into(),
             to: "coi/art1/cl1".into(),
             why: "w".into(),
+            kind: LinkKind::Qualifier,
         }];
         (idx, links)
     }
@@ -935,6 +938,14 @@ mod tests {
         assert_eq!(exception_recall(&gold, &idx, &links, &both), Some(true));
         let gold = vec!["coi/art1/cl1/proviso1".to_string()];
         assert_eq!(exception_recall(&gold, &idx, &links, &both), Some(false));
+    }
+
+    #[test]
+    fn companion_link_is_not_a_qualifier() {
+        let (idx, mut links) = qualifier_index();
+        links[0].kind = LinkKind::Companion;
+        let gold = vec!["coi/art1/cl1".to_string(), "coi/art1/cl2".to_string()];
+        assert_eq!(exception_recall(&gold, &idx, &links, &[]), None);
     }
 
     #[test]
