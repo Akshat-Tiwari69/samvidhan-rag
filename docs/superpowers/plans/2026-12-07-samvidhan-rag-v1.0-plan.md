@@ -730,6 +730,7 @@ pub fn render_table(rows: &[ReportRow]) -> String;
   7. Coverage and limits, and the disclaimer.
   8. The roadmap.
   The claims must match the measured results.
+  - **Done 2026-12-12:** Codex AGREE after 4 rounds ([review](../../reviews/2026-12-12-codex-readme-review.md)). It shows dev run 6, not a held-out table, because v1.0 is blocked on d13; the held-out table replaces it after the lock. The fresh-clone check (Step 3) passed, with the `ollama pull` lines skipped because the models were installed.
 - [ ] **Step 2:** Record `docs/demo.gif`. Either the owner records it, or Claude does with the browser GIF tool.
 - [ ] **Step 3:** Fresh-clone check in a temp folder on Windows, following the README exactly. Fix anything that breaks.
 - [ ] **Step 4:** Commit with the message `docs: README, demo, results`.
