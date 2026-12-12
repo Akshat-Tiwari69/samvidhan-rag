@@ -157,3 +157,7 @@ cargo test -- --ignored --test-threads=1
    - **Judgments.**
    - **Document upload,** after a privacy review.
    - **Hindi and voice.**
+
+## License
+
+The code and the project's own files are under the [MIT License](LICENSE). The constitutional text in `data/constitution.json` is extracted from the Legislative Department's official edition; see [`data/sources.json`](data/sources.json) for its source.
