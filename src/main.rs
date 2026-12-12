@@ -117,6 +117,7 @@ async fn run_serve(port: u16) -> anyhow::Result<()> {
         sources,
         llm,
         help,
+        ask_slot: web::ask_slot(),
     };
     web::serve(std::sync::Arc::new(state), port).await
 }

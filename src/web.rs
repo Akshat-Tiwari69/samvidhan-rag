@@ -25,6 +25,8 @@ pub const MAX_QUESTION_CHARS: usize = 1000;
 pub const EMPTY_MSG: &str = "Please type a question.";
 pub const TOO_LONG_MSG: &str = "Questions are limited to 1000 characters.";
 pub const JSON_ONLY_MSG: &str = "Please send the question as JSON.";
+pub const BUSY_MSG: &str =
+    "Another question is being answered right now. Please try again in a minute.";
 
 pub struct AppState {
     pub index: Index,
@@ -32,6 +34,15 @@ pub struct AppState {
     pub sources: Vec<Source>,
     pub llm: Llm,
     pub help: Value,
+    /// Questions sent to the model at once; see `ask_slot`.
+    pub ask_slot: tokio::sync::Semaphore,
+}
+
+/// One question at a time: the 8 GB GPU runs one answer at a time anyway, so a queued second one would
+/// wait in Ollama until it timed out. It gets `BUSY_MSG` at once instead.
+// ponytail: busy, not a queue; add a short bounded queue with a position shown if traffic grows.
+pub fn ask_slot() -> tokio::sync::Semaphore {
+    tokio::sync::Semaphore::new(1)
 }
 
 /// The help directory: every entry has the six fields as non-empty strings and an https source.
@@ -118,7 +129,10 @@ async fn help(State(state): State<Arc<AppState>>) -> Json<Value> {
 fn public_message(e: &LlmError) -> String {
     // No catch-all: a new variant must decide whether its text is safe to show.
     match e {
-        LlmError::Unreachable(_) | LlmError::Incomplete | LlmError::InputTooLong => e.to_string(),
+        LlmError::Unreachable(_)
+        | LlmError::TimedOut
+        | LlmError::Incomplete
+        | LlmError::InputTooLong => e.to_string(),
         LlmError::ModelMissing(_) => {
             "a model this tool needs is not installed on the server".into()
         }
@@ -151,7 +165,10 @@ async fn ask(State(state): State<Arc<AppState>>, headers: HeaderMap, body: Bytes
         return Json(language_answer()).into_response();
     }
     let s = &*state;
-    match answer(&s.index, &s.links, &s.sources, &s.llm, q, Mode::Expanded).await {
+    // Held until the answer is done or the client goes away (the future is dropped).
+    let Ok(_slot) = s.ask_slot.try_acquire() else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, BUSY_MSG);
+    };    match answer(&s.index, &s.links, &s.sources, &s.llm, q, Mode::Expanded).await {
         Ok(mut a) => {
             a.retrieval = None;
             Json(a).into_response()
@@ -177,7 +194,7 @@ mod tests {
     use super::*;
     use crate::answer::{LANGUAGE_MSG, NO_SUPPORT_MSG};
     use crate::llm::Protocol;
-    use crate::llm::tests::dead_llm;
+    use crate::llm::tests::{dead_llm, llm_at};
     use crate::source::tests::data;
     use crate::source::{load_links, load_sources, load_units};
     use axum::body::{Body, to_bytes};
@@ -186,6 +203,10 @@ mod tests {
 
     /// The full corpus with no embeddings and a model server that refuses every connection.
     fn state() -> Arc<AppState> {
+        state_with(dead_llm(Protocol::Ollama))
+    }
+
+    fn state_with(llm: Llm) -> Arc<AppState> {
         let sources = load_sources(&data("sources.json")).unwrap();
         let units = load_units(
             &[&data("constitution.json"), &data("coverage.json")],
@@ -201,8 +222,9 @@ mod tests {
             },
             links,
             sources,
-            llm: dead_llm(Protocol::Ollama),
+            llm,
             help: load_help(&data("help.json")).unwrap(),
+            ask_slot: ask_slot(),
         })
     }
 
@@ -297,6 +319,70 @@ mod tests {
             public_message(&LlmError::Unreachable("http://x".into()))
                 .contains("Is Ollama running?")
         );
+        assert!(public_message(&LlmError::TimedOut).contains("try again"));
+    }
+
+    #[tokio::test]
+    async fn handler_holds_its_slot_while_the_model_works() {
+        // A model server that accepts and never answers, so the first ask stays inside `answer`.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let s = state_with(llm_at(&format!("http://{}", silent.local_addr().unwrap())));
+        let first = tokio::spawn(router(s.clone()).oneshot(ask("Can I protest?")));
+        for _ in 0..1000 {
+            if s.ask_slot.available_permits() == 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(
+            s.ask_slot.available_permits(),
+            0,
+            "the first ask took the slot"
+        );
+        let resp = router(s.clone()).oneshot(ask("Can I vote?")).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let bytes = to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({ "error": BUSY_MSG })
+        );
+        // Still held while the model works; freed when the client goes away.
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(s.ask_slot.available_permits(), 0);
+        first.abort();
+        let _ = first.await;
+        assert_eq!(s.ask_slot.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn api_ask_while_another_runs_is_503_busy() {
+        let s = state();
+        let running = s.ask_slot.try_acquire().unwrap();
+        let resp = router(s.clone())
+            .oneshot(ask("Can I protest?"))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let bytes = to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body, json!({ "error": BUSY_MSG }));
+        // A question that needs no model is still answered while busy.
+        let resp = router(s.clone()).oneshot(ask("मेरा मकान")).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        // Once the running ask ends, and after a failed ask, the slot is free again.
+        drop(running);
+        for _ in 0..2 {
+            let resp = router(s.clone())
+                .oneshot(ask("Can I protest?"))
+                .await
+                .unwrap();
+            let bytes = to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            let msg = body["error"].as_str().unwrap();
+            assert!(msg.contains("Is Ollama running?"), "{msg}");
+        }
     }
 
     #[tokio::test]

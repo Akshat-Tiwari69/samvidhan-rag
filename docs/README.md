@@ -20,6 +20,7 @@
 | [Task 8 dev-loop review](reviews/2026-12-11-codex-task8-devloop-review.md) | Codex's review of the dev tuning, the model comparison and the release gate | AGREE |
 | [Task 8 dev run 5 review](reviews/2026-12-11-codex-task8-devloop-run5-review.md) | Codex's review of Expanded-only `ask`, scope and companion links, and dev run 5 | AGREE after 3 rounds; v1.0 blocked (3 critical) |
 | [Rule bundles review](reviews/2026-12-12-codex-rule-bundles-review.md) | Codex's review of the rule-bundles design, its implementation and dev run 6 | design AGREE after 3 rounds, code after 2; v1.0 blocked on d13 (owner, 2026-12-12) |
+| [`serve` concurrency review](reviews/2026-12-12-codex-serve-concurrency-review.md) | Codex's review of one-question-at-a-time `serve` and the separate timeout error | AGREE after 2 rounds |
 
 ## Release map
 

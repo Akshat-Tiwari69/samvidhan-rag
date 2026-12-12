@@ -36,6 +36,8 @@ pub struct ChatResult {
 #[derive(Debug, PartialEq)]
 pub enum LlmError {
     Unreachable(String),
+    /// Connected, but no answer in time: usually other questions queued ahead in the model server.
+    TimedOut,
     ModelMissing(String),
     Incomplete,
     InputTooLong,
@@ -51,6 +53,9 @@ impl fmt::Display for LlmError {
                     "could not reach the model server at {url}. Is Ollama running?"
                 )
             }
+            LlmError::TimedOut => f.write_str(
+                "the model server took too long to answer. It may be busy; please try again in a minute",
+            ),
             LlmError::ModelMissing(m) => {
                 write!(f, "model {m} is not installed. Run: ollama pull {m}")
             }
@@ -65,6 +70,9 @@ impl fmt::Display for LlmError {
 
 // Crosses anyhow boundaries; callers downcast to find InputTooLong.
 impl std::error::Error for LlmError {}
+
+/// Per HTTP request. One answer takes about 30 s on the 8 GB GPU.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// 6144 context − 900 output tokens (C2). A prompt above this is `InputTooLong`.
 const MAX_PROMPT_TOKENS: u32 = 5244;
@@ -163,12 +171,12 @@ impl Llm {
             // ponytail: the key goes only to the chat server, never to a possibly different embed host.
             api_key: None,
         };
-        Llm::new(chat, embed)
+        Llm::new(chat, embed, ANSWER_TIMEOUT)
     }
 
-    fn new(chat: Endpoint, embed: Endpoint) -> Result<Llm, LlmError> {
+    fn new(chat: Endpoint, embed: Endpoint, timeout: Duration) -> Result<Llm, LlmError> {
         let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(120))
+            .timeout(timeout)
             .build()
             .map_err(|e| LlmError::Other(format!("could not build the HTTP client: {e}")))?;
         Ok(Llm { chat, embed, http })
@@ -232,8 +240,10 @@ impl Llm {
         body: String,
     ) -> Result<(u16, String), LlmError> {
         let net_err = |e: reqwest::Error| {
-            if e.is_connect() || e.is_timeout() {
+            if e.is_connect() {
                 LlmError::Unreachable(ep.base_url.clone())
+            } else if e.is_timeout() {
+                LlmError::TimedOut
             } else {
                 LlmError::Other(format!("request to {} failed: {e}", ep.base_url))
             }
@@ -364,11 +374,22 @@ pub(crate) mod tests {
         }
     }
 
+    /// A model server at `url`, with the real timeout.
+    pub(crate) fn llm_at(url: &str) -> Llm {
+        Llm::new(
+            endpoint(Protocol::Ollama, url, "m"),
+            endpoint(Protocol::Ollama, url, "e"),
+            ANSWER_TIMEOUT,
+        )
+        .unwrap()
+    }
+
     /// Nothing listens on port 9 (discard), so connections are refused.
     pub(crate) fn dead_llm(protocol: Protocol) -> Llm {
         Llm::new(
             endpoint(protocol, "http://127.0.0.1:9", "m"),
             endpoint(protocol, "http://127.0.0.1:9", "e"),
+            ANSWER_TIMEOUT,
         )
         .unwrap()
     }
@@ -477,6 +498,22 @@ pub(crate) mod tests {
         assert_eq!(err, LlmError::Unreachable("http://127.0.0.1:9".into()));
         assert!(err.to_string().contains("Is Ollama running?"));
         assert!(err.to_string().contains("http://127.0.0.1:9"));
+    }
+
+    #[tokio::test]
+    async fn slow_server_is_timed_out_not_unreachable() {
+        // The OS accepts the connection into the backlog, but nothing ever answers.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", silent.local_addr().unwrap());
+        let llm = Llm::new(
+            endpoint(Protocol::Ollama, &url, "m"),
+            endpoint(Protocol::Ollama, &url, "e"),
+            Duration::from_millis(300),
+        )
+        .unwrap();
+        let err = llm.chat_json("s", "u", c1()).await.unwrap_err();
+        assert_eq!(err, LlmError::TimedOut);
+        assert!(!err.to_string().contains("Is Ollama running?"), "{err}");
     }
 
     #[test]

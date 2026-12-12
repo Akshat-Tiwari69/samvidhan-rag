@@ -197,7 +197,7 @@ form.addEventListener("submit", async (ev) => {
     });
     const body = await res.json();
     if (res.ok) node = renderAnswer(body);
-    else if (res.status === 503) node = renderError("The assistant is not available right now. Please try again in a few minutes.", body.error);
+    else if (res.status === 503) node = renderError("The assistant is not available right now.", body.error); // body.error says when to retry
     else node = renderError(body.error || "Something went wrong. Please try again.");
   } catch {
     node = renderError("Could not reach the server. Please check your connection and try again.");
