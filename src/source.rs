@@ -62,6 +62,9 @@ pub struct Link {
     pub why: String,
     #[serde(default)]
     pub kind: LinkKind,
+    /// Reviewed: `from` is a required limit of `to`, shown whenever `to` is (Expanded; see `answer::enforce`).
+    #[serde(default)]
+    pub always_show: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -231,20 +234,27 @@ pub fn load_links(path: &Path, units: &[Unit]) -> anyhow::Result<Vec<Link>> {
             l.to
         );
     }
-    // A companion is sent alone, without the qualifiers of its own rule.
-    let qualified: HashSet<&str> = links
-        .iter()
-        .filter(|l| l.kind == LinkKind::Qualifier)
-        .map(|l| l.to.as_str())
-        .collect();
+    // A companion joins its target's group, so its own qualifiers arrive only if they also qualify the target.
+    let qualifies = |from: &str, to: &str| {
+        links
+            .iter()
+            .any(|x| x.kind == LinkKind::Qualifier && x.from == from && x.to == to)
+    };
     for l in links.iter().filter(|l| l.kind == LinkKind::Companion) {
-        ensure!(
-            !qualified.contains(l.from.as_str()),
-            "companion {} -> {}: {} has qualifiers a companion would not send",
-            l.from,
-            l.to,
-            l.from
-        );
+        for q in links
+            .iter()
+            .filter(|q| q.kind == LinkKind::Qualifier && q.to == l.from)
+        {
+            ensure!(
+                qualifies(&q.from, &l.to),
+                "companion {} -> {}: {} qualifies {} but not {}, so it would not be sent",
+                l.from,
+                l.to,
+                q.from,
+                l.from,
+                l.to
+            );
+        }
     }
     Ok(links)
 }
@@ -529,6 +539,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn companion_may_share_its_qualifiers_with_its_target() {
+        // 22(3) qualifies both 22(1) and 22(2), so the companion 22(2) never arrives without it.
+        let units = vec![
+            unit("coi/art22/cl1", None, "x"),
+            unit("coi/art22/cl2", None, "y"),
+            unit("coi/art22/cl3", None, "z"),
+        ];
+        let ok = tmp_json(
+            "companion-shared",
+            &serde_json::json!([
+                {"from": "coi/art22/cl3", "to": "coi/art22/cl1", "why": "w", "always_show": true},
+                {"from": "coi/art22/cl3", "to": "coi/art22/cl2", "why": "w", "always_show": true},
+                {"from": "coi/art22/cl2", "to": "coi/art22/cl1", "why": "w", "kind": "companion", "always_show": true}
+            ]),
+        );
+        let links = load_links(&ok, &units).unwrap();
+        assert!(links.iter().all(|l| l.always_show));
+        assert!(
+            serde_json::from_value::<Link>(serde_json::json!({"from": "a", "to": "b", "why": "w"}))
+                .is_ok_and(|l| !l.always_show)
+        );
+    }
+
+    #[test]
     fn coverage_units_need_routing_source() {
         assert!(load("cov-ok", &[cov("coverage/rent")]).is_ok());
         let cov_on_law = Unit {
@@ -559,7 +593,7 @@ pub(crate) mod tests {
         let units = load_units(&[&corpus, &coverage], &sources).unwrap();
         assert!(units.iter().any(|u| u.addr == "coi/art19/cl1/b"));
         assert!(units.iter().filter(|u| u.kind == Kind::Coverage).count() >= 7);
-        assert_eq!(load_links(&data("links.json"), &units).unwrap().len(), 58);
+        assert_eq!(load_links(&data("links.json"), &units).unwrap().len(), 60);
     }
 
     #[test]

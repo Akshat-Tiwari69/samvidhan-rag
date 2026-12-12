@@ -11,7 +11,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::answer::{Answer, Item, Mode, Status, answer_ranked, evidence_n};
+use crate::answer::{Answer, Item, Mode, Status, answer_ranked, bundles_text, evidence_n};
 use crate::index::Index;
 use crate::llm::Llm;
 use crate::retrieve::{Excerpt, rank};
@@ -195,6 +195,9 @@ pub fn normalize_for_sheet(a: &Answer) -> String {
     if let Some(s) = &a.summary {
         item(&mut out, "Summary: ", s);
     }
+    // Verbatim source, part of what the user sees, before the model's rules as on the page; only Expanded
+    // makes bundles, a known unblinding the whole-answer grade needs (Codex, rule-bundles review).
+    out.push_str(&bundles_text(&a.bundles));
     if !a.rules.is_empty() {
         out.push_str("Rules:\n");
         for r in &a.rules {
@@ -821,7 +824,7 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::answer::Routing;
+    use crate::answer::{Bundle, Routing, ShownExcerpt};
     use crate::retrieve::{Retrieval, Role};
     use crate::source::tests::unit;
 
@@ -874,6 +877,7 @@ mod tests {
             next_step: Some(item("Ask free legal aid.", "", &[])),
             declined_part: true,
             excerpts: vec![],
+            bundles: vec![],
             dropped_items: 0,
             retrieval: Some(Retrieval {
                 restated: None,
@@ -921,6 +925,7 @@ mod tests {
             to: "coi/art1/cl1".into(),
             why: "w".into(),
             kind: LinkKind::Qualifier,
+            always_show: false,
         }];
         (idx, links)
     }
@@ -987,6 +992,57 @@ mod tests {
         // Article references the model wrote are content every mode produces (Alone cites from memory),
         // and the rubric's critical facts name Articles, so they stay.
         assert!(t.contains("Art. 22(1) rule text."), "{t}");
+    }
+
+    fn shown(label: &str, lead_in: &str, text: &str, status: Option<&str>) -> ShownExcerpt {
+        ShownExcerpt {
+            n: 1,
+            label: label.into(),
+            title: "t".into(),
+            lead_in: lead_in.into(),
+            text: text.into(),
+            status: status.map(String::from),
+            notes_in_force: vec![],
+            notes_pending: vec![],
+            source_url: "https://example.gov.in/coi.pdf#page=9".into(),
+            page: Some(9),
+        }
+    }
+
+    #[test]
+    fn normalize_shows_bundles_as_official_words() {
+        let mut a = answer_fixture();
+        a.bundles = vec![Bundle {
+            rules: vec![shown(
+                "Art. 19(1)(e)",
+                "All citizens shall have the right—",
+                "(e) to reside",
+                None,
+            )],
+            limits: vec![
+                shown("Art. 19(5)", "", "Nothing ... any Scheduled Tribe.", None),
+                shown(
+                    "Art. 99",
+                    "",
+                    "old printed text",
+                    Some("Not in force: omitted."),
+                ),
+            ],
+        }];
+        let t = normalize_for_sheet(&a);
+        for want in [
+            "Rules and their limits (official words):",
+            "- Art. 19(1)(e): All citizens shall have the right— (e) to reside",
+            "  Limits and exceptions:",
+            "  - Art. 19(5): Nothing ... any Scheduled Tribe.",
+            "  - Art. 99: Not in force: omitted.",
+        ] {
+            assert!(t.contains(want), "{want}: {t}");
+        }
+        assert!(
+            !t.contains("old printed text") && !t.contains("https://"),
+            "{t}"
+        );
     }
 
     #[test]

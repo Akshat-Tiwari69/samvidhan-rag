@@ -78,6 +78,8 @@
 "use strict";
 // Every string from the server enters the page as a text node (append/textContent), never as markup.
 const REFERRAL = "See free legal aid below."; // answer.rs REFERRAL
+const BUNDLES_HEADING = "Rules and their limits (official words)"; // answer.rs BUNDLES_HEADING
+const LIMITS_LABEL = "Limits and exceptions"; // answer.rs LIMITS_LABEL
 const TITLES = {
   answered: "What the sources say",
   needs_facts: "I need a little more information",
@@ -126,6 +128,24 @@ function item(it, excerpts) {
   return box;
 }
 
+// Same rule as answer.rs official_words: a not-in-force provision shows only its warning, open;
+// its printed text stays in the closed source view.
+function officialWords(x) {
+  if (x.status) return x.status;
+  return x.lead_in ? x.lead_in + " " + x.text : x.text;
+}
+
+function bundleEntry(x) {
+  return el("div", {}, el("p", { class: "text" }, el("strong", {}, x.label + ": "), officialWords(x)), excerptControl(x));
+}
+
+function renderBundle(b) {
+  // Co-rules first (22(1) with its companion 22(2)), then the limits and exceptions once.
+  return el("li", {}, ...b.rules.map(bundleEntry),
+    b.limits.length ? el("p", {}, el("strong", {}, LIMITS_LABEL + ":")) : null,
+    ...b.limits.map(bundleEntry));
+}
+
 function renderAnswer(a) {
   const card = el("article", { class: "card status-" + a.status }, el("h2", {}, TITLES[a.status] || "Answer"));
   if (a.server_message) {
@@ -135,6 +155,10 @@ function renderAnswer(a) {
   }
   if (a.routing) card.append(el("p", {}, a.routing.text + " "), el("p", {}, link(a.routing.url, "Official source")));
   if (a.summary) card.append(item(a.summary, a.excerpts));
+  // A bundle stands in for withheld prose, so it comes before the model's other rules.
+  if (a.bundles && a.bundles.length) {
+    card.append(el("h3", {}, BUNDLES_HEADING), el("ul", { class: "rules" }, ...a.bundles.map(renderBundle)));
+  }
   if (a.rules.length) {
     card.append(el("h3", {}, "Rules and exceptions that may matter"),
       el("ul", { class: "rules" }, ...a.rules.map(r => el("li", {}, item(r, a.excerpts)))));

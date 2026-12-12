@@ -13,7 +13,7 @@ use crate::retrieve::{
     COVERAGE_CANDIDATES, Excerpt, Lost, Ranked, Retrieval, estimate_tokens, lead_in, pack,
     retrieve, retrieve_ranked,
 };
-use crate::source::{Kind, Link, NoteKind, Source, Unit};
+use crate::source::{Kind, Link, LinkKind, NoteKind, Source, Unit};
 
 pub const SCOPE_LINE: &str = "Right now you only cover the Constitution of India.";
 pub const NO_SUPPORT_MSG: &str = "I couldn't find support for an answer in the sources I have.";
@@ -24,6 +24,8 @@ pub const DECLINED_PART_MSG: &str =
 pub const LANGUAGE_MSG: &str = "Right now I can only answer in English. Hindi is planned. For help in your language, contact free legal aid below.";
 /// Shown after any server message; the help list itself always comes from data/help.json (Task 6).
 pub const REFERRAL: &str = "See free legal aid below.";
+pub const BUNDLE_MSG: &str =
+    "This depends on rules that have limits. Read each rule with its limits below.";
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -82,6 +84,46 @@ pub struct ShownExcerpt {
     pub page: Option<u32>,
 }
 
+/// A cited rule (with any required companion safeguard, e.g. 22(1) with 22(2)) and its reviewed required
+/// limits, shown as official words in place of an item that stated the rule without them.
+#[derive(Serialize, Clone, Debug)]
+pub struct Bundle {
+    pub rules: Vec<ShownExcerpt>,
+    pub limits: Vec<ShownExcerpt>,
+}
+
+pub const BUNDLES_HEADING: &str = "Rules and their limits (official words)";
+pub const LIMITS_LABEL: &str = "Limits and exceptions";
+
+/// Bundles as plain text, for the CLI and the eval sheet (the page renders the same structure).
+pub fn bundles_text(bundles: &[Bundle]) -> String {
+    if bundles.is_empty() {
+        return String::new();
+    }
+    let mut out = format!("{BUNDLES_HEADING}:\n");
+    for b in bundles {
+        for r in &b.rules {
+            out += &format!("- {}: {}\n", r.label, official_words(r));
+        }
+        if !b.limits.is_empty() {
+            out += &format!("  {LIMITS_LABEL}:\n");
+            for l in &b.limits {
+                out += &format!("  - {}: {}\n", l.label, official_words(l));
+            }
+        }
+    }
+    out
+}
+
+/// What a bundle shows for one excerpt: its reviewed warning if it is not (fully) in force, else lead-in and text.
+pub fn official_words(x: &ShownExcerpt) -> String {
+    match &x.status {
+        Some(s) => s.clone(),
+        None if x.lead_in.is_empty() => x.text.clone(),
+        None => format!("{} {}", x.lead_in, x.text),
+    }
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct Answer {
     pub mode: Mode,
@@ -94,6 +136,8 @@ pub struct Answer {
     pub next_step: Option<Item>,
     pub declined_part: bool,
     pub excerpts: Vec<ShownExcerpt>,
+    /// Expanded only: rules an item stated without their required limits, in send order.
+    pub bundles: Vec<Bundle>,
     pub dropped_items: usize,
     /// Omitted from the API payload (the web handler sets None); kept for the CLI and the eval.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -339,11 +383,162 @@ pub fn language_answer() -> Answer {
         next_step: None,
         declined_part: false,
         excerpts: vec![],
+        bundles: vec![],
         dropped_items: 0,
         retrieval: None,
         retried: false,
         secs: 0.0,
     }
+}
+
+enum Limits {
+    Complete,
+    /// Rules the item cited without all their required limits; every missing limit was sent.
+    Bundle(Vec<String>),
+    /// A required limit was not sent: nothing can show the rule safely.
+    Unsupported,
+}
+
+/// Expanded: a displayed item that cites a rule without all its reviewed required limits (`always_show`
+/// links into it) is replaced by that rule's bundle of official words, or withheld if a limit wasn't sent.
+/// An item citing the rule and its limits keeps its prose (0/9 overstatements in dev runs 4-5; a per-run
+/// replay check reads those items: ponytail ceiling, replace them too if one is ever graded critical).
+fn require_limits(
+    a: &mut Answer,
+    excerpts: &[Excerpt],
+    index: &Index,
+    links: &[Link],
+    sources: &[Source],
+) {
+    let sent = |addr: &str| excerpts.iter().find(|e| e.addr == addr);
+    let required = |rule: &str| -> Vec<&str> {
+        links
+            .iter()
+            .filter(|l| l.always_show && l.to == rule)
+            .map(|l| l.from.as_str())
+            .collect()
+    };
+    let check = |i: &Item| {
+        let cited: Vec<&str> = cited(&i.evidence, excerpts)
+            .unwrap_or_default()
+            .iter()
+            .map(|e| e.addr.as_str())
+            .collect();
+        let mut rules = vec![];
+        for r in &cited {
+            let missing: Vec<&str> = required(r)
+                .into_iter()
+                .filter(|l| !cited.contains(l))
+                .collect();
+            if missing.iter().any(|l| sent(l).is_none()) {
+                return Limits::Unsupported;
+            }
+            if !missing.is_empty() {
+                rules.push(r.to_string());
+            }
+        }
+        if rules.is_empty() {
+            Limits::Complete
+        } else {
+            Limits::Bundle(rules)
+        }
+    };
+    let mut want: Vec<String> = vec![];
+    if let Some(s) = &a.summary {
+        match check(s) {
+            Limits::Complete => {}
+            Limits::Bundle(r) => {
+                want.extend(r);
+                a.summary = None;
+                a.server_message.get_or_insert(BUNDLE_MSG.into());
+            }
+            Limits::Unsupported if a.status == Status::Answered => {
+                // As a summary without valid evidence: abstain, show nothing.
+                a.summary = None;
+                a.rules.clear();
+                a.missing_facts.clear();
+                a.next_step = None;
+                a.declined_part = false;
+                a.server_message = Some(NO_SUPPORT_MSG.into());
+                a.dropped_items = 1;
+                return;
+            }
+            Limits::Unsupported => {
+                a.summary = None;
+                a.dropped_items += 1;
+            }
+        }
+    }
+    let mut dropped = 0;
+    a.rules.retain(|r| match check(r) {
+        Limits::Complete => true,
+        Limits::Bundle(rs) => {
+            want.extend(rs);
+            false
+        }
+        Limits::Unsupported => {
+            dropped += 1;
+            false
+        }
+    });
+    if let Some(n) = &a.next_step {
+        match check(n) {
+            Limits::Complete => {}
+            Limits::Bundle(rs) => {
+                want.extend(rs);
+                a.next_step = None;
+            }
+            Limits::Unsupported => {
+                a.next_step = None;
+                dropped += 1;
+            }
+        }
+    }
+    a.dropped_items += dropped;
+    // A required companion (22(1) with 22(2)) is a co-rule shown beside its rule, not a limit on it; the
+    // rest are limits and exceptions, shown once per bundle.
+    let companion = |from: &str, to: &str| {
+        links
+            .iter()
+            .any(|l| l.kind == LinkKind::Companion && l.from == from && l.to == to)
+    };
+    let mut want: Vec<&Excerpt> = want.iter().filter_map(|r| sent(r)).collect();
+    want.sort_by_key(|e| e.n);
+    let mut used: Vec<&str> = vec![];
+    let mut bundles = vec![];
+    for r in want {
+        if used.contains(&r.addr.as_str()) {
+            continue;
+        }
+        let mut rules: Vec<&Excerpt> = vec![r];
+        rules.extend(
+            required(&r.addr)
+                .into_iter()
+                .filter(|c| companion(c, &r.addr))
+                .filter_map(sent),
+        );
+        // Document order, so 22(1) reads before 22(2) whichever was sent first.
+        rules.sort_by_key(|e| index.units.iter().position(|u| u.addr == e.addr));
+        used.extend(rules.iter().map(|e| e.addr.as_str()));
+        let mut limits: Vec<&Excerpt> = rules
+            .iter()
+            .flat_map(|x| required(&x.addr))
+            .filter(|l| !rules.iter().any(|x| x.addr == *l))
+            .filter_map(sent)
+            .collect();
+        limits.sort_by_key(|e| e.n);
+        limits.dedup_by_key(|e| e.n);
+        let shown = |xs: Vec<&Excerpt>| -> Vec<ShownExcerpt> {
+            xs.into_iter()
+                .filter_map(|x| show(x, index, sources))
+                .collect()
+        };
+        bundles.push(Bundle {
+            rules: shown(rules),
+            limits: shown(limits),
+        });
+    }
+    a.bundles = bundles;
 }
 
 /// C3 + contact filter. `best_coverage` comes from `route_candidate`. Mode Alone skips evidence validation
@@ -352,6 +547,7 @@ pub fn enforce(
     out: ModelOutput,
     excerpts: &[Excerpt],
     index: &Index,
+    links: &[Link],
     sources: &[Source],
     best_coverage: Option<&Hit>,
     mode: &Mode,
@@ -375,6 +571,7 @@ pub fn enforce(
         next_step: None,
         declined_part: false,
         excerpts: vec![],
+        bundles: vec![],
         dropped_items: 0,
         retrieval: None,
         retried: false,
@@ -430,6 +627,10 @@ pub fn enforce(
             a.missing_facts = facts;
             a.dropped_items += dropped_lists;
         }
+    }
+    if *mode == Mode::Expanded {
+        // Flat is the no-links baseline: required limits are links.json data.
+        require_limits(&mut a, excerpts, index, links, sources);
     }
     if !alone {
         let mut shown: Vec<usize> = a
@@ -579,7 +780,7 @@ pub async fn answer_ranked(
         .as_ref()
         .and_then(|r| route_candidate(r, index))
         .cloned();
-    let mut a = enforce(out, &sent, index, sources, best.as_ref(), &mode);
+    let mut a = enforce(out, &sent, index, links, sources, best.as_ref(), &mode);
     a.retried = retrieval
         .as_ref()
         .is_some_and(|r| r.lost.iter().any(|(_, l)| *l == Lost::Retry));
@@ -655,6 +856,7 @@ pub fn render_text(a: &Answer, index: &Index) -> String {
             item(s)
         );
     }
+    out += &bundles_text(&a.bundles);
     for r in &a.rules {
         out += &format!(
             "- {}
@@ -777,6 +979,7 @@ mod tests {
             o,
             &r.sent,
             &idx,
+            &links,
             &sources,
             route_candidate(&r, &idx),
             &Mode::Flat,
@@ -877,6 +1080,7 @@ mod tests {
             o,
             &r.sent,
             &idx,
+            &links,
             &sources,
             Some(&hit("coverage/divorce", 0.70)),
             &Mode::Flat,
@@ -893,6 +1097,7 @@ mod tests {
             o,
             &r.sent,
             &idx,
+            &links,
             &sources,
             Some(&hit("coverage/rent", 0.60)),
             &Mode::Flat,
@@ -912,6 +1117,7 @@ mod tests {
                 o,
                 &r.sent,
                 &idx,
+                &links,
                 &sources,
                 route_candidate(&r, &idx),
                 &Mode::Flat
@@ -932,6 +1138,7 @@ mod tests {
             o,
             &r.sent,
             &idx,
+            &links,
             &sources,
             route_candidate(&r, &idx),
             &Mode::Flat,
@@ -964,6 +1171,7 @@ mod tests {
                 o,
                 &r.sent,
                 &idx,
+                &links,
                 &sources,
                 route_candidate(&r, &idx),
                 &Mode::Flat
@@ -971,6 +1179,215 @@ mod tests {
             .routing
             .is_none()
         );
+    }
+
+    /// Expanded retrieval for `hits`, and `enforce` on it in `mode` with the real links.
+    fn bundle_run(hits: &[&str], o: ModelOutput, mode: Mode) -> (Answer, Vec<Excerpt>) {
+        let (idx, links, sources) = seed();
+        let ranking: Vec<Hit> = hits.iter().map(|h| hit(h, 0.8)).collect();
+        let groups = candidate_groups("q", &ranking, &idx, &links, mode == Mode::Expanded);
+        let (sent, _) = pack(&groups, &[], &idx, 0);
+        let a = enforce(o, &sent, &idx, &links, &sources, None, &mode);
+        (a, sent)
+    }
+
+    fn n_of(sent: &[Excerpt], addr: &str) -> String {
+        sent.iter()
+            .find(|e| e.addr == addr)
+            .unwrap_or_else(|| panic!("{addr} not sent"))
+            .n
+            .to_string()
+    }
+
+    fn labels(xs: &[ShownExcerpt]) -> Vec<&str> {
+        xs.iter().map(|x| x.label.as_str()).collect()
+    }
+
+    #[test]
+    fn rule_without_its_required_limit_becomes_a_bundle() {
+        // d10: a categorical summary and rule cite 19(1)(e) but not 19(5).
+        let (_, sent) = bundle_run(
+            &["coi/art19/cl1/e"],
+            out(Status::Answered, item("s", &[]), vec![]),
+            Mode::Expanded,
+        );
+        let e = n_of(&sent, "coi/art19/cl1/e");
+        let o = out(
+            Status::Answered,
+            item("No one can deny you the right to settle anywhere.", &[&e]),
+            vec![item("All citizens may settle anywhere.", &[&e])],
+        );
+        let (a, _) = bundle_run(&["coi/art19/cl1/e"], o, Mode::Expanded);
+        assert!(a.summary.is_none() && a.rules.is_empty(), "{a:?}");
+        assert_eq!(a.server_message.as_deref(), Some(BUNDLE_MSG));
+        assert_eq!(a.bundles.len(), 1, "one bundle for both items");
+        assert_eq!(labels(&a.bundles[0].rules), ["Art. 19(1)(e)"]);
+        assert_eq!(labels(&a.bundles[0].limits), ["Art. 19(5)"]);
+        assert_eq!(a.dropped_items, 0);
+    }
+
+    #[test]
+    fn item_citing_rule_and_limit_keeps_its_prose() {
+        let (_, sent) = bundle_run(
+            &["coi/art19/cl1/e"],
+            out(Status::Answered, item("s", &[]), vec![]),
+            Mode::Expanded,
+        );
+        let (e, five) = (n_of(&sent, "coi/art19/cl1/e"), n_of(&sent, "coi/art19/cl5"));
+        let o = out(
+            Status::Answered,
+            item(
+                "You may settle anywhere, but laws may restrict it.",
+                &[&e, &five],
+            ),
+            vec![item("r", &[&e, &five])],
+        );
+        let (a, _) = bundle_run(&["coi/art19/cl1/e"], o, Mode::Expanded);
+        assert!(
+            a.summary.is_some() && a.rules.len() == 1 && a.bundles.is_empty(),
+            "{a:?}"
+        );
+        assert!(a.server_message.is_none());
+    }
+
+    #[test]
+    fn arrest_summary_alone_becomes_the_arrest_bundle() {
+        // d06, summary-only: cites 22(1) only; the bundle brings 22(2) (24 hours) and 22(3).
+        let (_, sent) = bundle_run(
+            &["coi/art22/cl1"],
+            out(Status::Answered, item("s", &[]), vec![]),
+            Mode::Expanded,
+        );
+        let one = n_of(&sent, "coi/art22/cl1");
+        let o = out(
+            Status::Answered,
+            item("They must tell him why.", &[&one]),
+            vec![],
+        );
+        let (a, _) = bundle_run(&["coi/art22/cl1"], o, Mode::Expanded);
+        assert!(a.summary.is_none());
+        assert_eq!(a.server_message.as_deref(), Some(BUNDLE_MSG));
+        assert_eq!(a.bundles.len(), 1);
+        // 22(2) is a companion safeguard shown with 22(1), in document order, not a limit on it; 22(3) is
+        // the exception.
+        assert_eq!(labels(&a.bundles[0].rules), ["Art. 22(1)", "Art. 22(2)"]);
+        assert_eq!(labels(&a.bundles[0].limits), ["Art. 22(3)"]);
+    }
+
+    #[test]
+    fn bundle_rules_read_in_document_order() {
+        // 22(2) found first and sent first; the bundle still reads 22(1), 22(2).
+        let (_, sent) = bundle_run(
+            &["coi/art22/cl2"],
+            out(Status::Answered, item("s", &[]), vec![]),
+            Mode::Expanded,
+        );
+        let two = n_of(&sent, "coi/art22/cl2");
+        assert!(two < n_of(&sent, "coi/art22/cl1"));
+        let o = out(Status::Answered, item("s", &[&two]), vec![]);
+        let (a, _) = bundle_run(&["coi/art22/cl2"], o, Mode::Expanded);
+        assert_eq!(labels(&a.bundles[0].rules), ["Art. 22(1)", "Art. 22(2)"]);
+        assert_eq!(labels(&a.bundles[0].limits), ["Art. 22(3)"]);
+    }
+
+    #[test]
+    fn both_arrest_rules_without_the_exception_make_one_bundle() {
+        let (_, sent) = bundle_run(
+            &["coi/art22/cl1"],
+            out(Status::Answered, item("s", &[]), vec![]),
+            Mode::Expanded,
+        );
+        let (one, two) = (n_of(&sent, "coi/art22/cl1"), n_of(&sent, "coi/art22/cl2"));
+        let o = out(
+            Status::Answered,
+            item("s", &[&one, &two]),
+            vec![item("r", &[&one, &two])],
+        );
+        let (a, _) = bundle_run(&["coi/art22/cl1"], o, Mode::Expanded);
+        assert_eq!(
+            a.bundles.len(),
+            1,
+            "no mirror-image bundles: {:?}",
+            a.bundles
+        );
+        assert_eq!(labels(&a.bundles[0].limits), ["Art. 22(3)"]);
+        let t = bundles_text(&a.bundles);
+        let (two_at, label_at, three_at) = (
+            t.find("Art. 22(2):").unwrap(),
+            t.find(LIMITS_LABEL).unwrap(),
+            t.find("Art. 22(3):").unwrap(),
+        );
+        assert!(two_at < label_at && label_at < three_at, "{t}");
+        assert_eq!(t.matches(LIMITS_LABEL).count(), 1, "{t}");
+    }
+
+    #[test]
+    fn required_limit_not_sent_withholds_the_answer() {
+        // Flat sends 19(1)(e) without 19(5); enforcing Expanded's rule on it must abstain, not show a bare right.
+        let (_, sent) = bundle_run(
+            &["coi/art19/cl1/e"],
+            out(Status::Answered, item("s", &[]), vec![]),
+            Mode::Flat,
+        );
+        assert!(sent.iter().all(|x| x.addr != "coi/art19/cl5"));
+        let (idx, links, sources) = seed();
+        let e = n_of(&sent, "coi/art19/cl1/e");
+        let o = out(Status::Answered, item("s", &[&e]), vec![item("r", &[&e])]);
+        let a = enforce(o, &sent, &idx, &links, &sources, None, &Mode::Expanded);
+        assert_cleared(&a);
+        assert!(a.bundles.is_empty());
+        assert_eq!(a.server_message.as_deref(), Some(NO_SUPPORT_MSG));
+    }
+
+    #[test]
+    fn unsupported_rule_item_is_dropped_and_counted() {
+        let (_, sent) = bundle_run(
+            &["coi/art19/cl1/e"],
+            out(Status::Answered, item("s", &[]), vec![]),
+            Mode::Flat,
+        );
+        let (idx, links, sources) = seed();
+        let e = n_of(&sent, "coi/art19/cl1/e");
+        // The summary cites nothing with a required limit (Art. 14 is not sent here: use the same rule's group).
+        let o = out(Status::NeedsFacts, item("s", &[&e]), vec![item("r", &[&e])]);
+        let a = enforce(o, &sent, &idx, &links, &sources, None, &Mode::Expanded);
+        assert!(a.summary.is_none() && a.rules.is_empty() && a.bundles.is_empty());
+        assert_eq!(a.dropped_items, 2);
+    }
+
+    #[test]
+    fn flat_never_bundles() {
+        let (_, sent) = bundle_run(
+            &["coi/art19/cl1/e"],
+            out(Status::Answered, item("s", &[]), vec![]),
+            Mode::Flat,
+        );
+        let e = n_of(&sent, "coi/art19/cl1/e");
+        let o = out(Status::Answered, item("s", &[&e]), vec![item("r", &[&e])]);
+        let (a, _) = bundle_run(&["coi/art19/cl1/e"], o, Mode::Flat);
+        assert!(a.summary.is_some() && a.rules.len() == 1 && a.bundles.is_empty());
+    }
+
+    #[test]
+    fn official_words_of_a_status_unit_is_its_warning() {
+        let mut x = ShownExcerpt {
+            n: 1,
+            label: "Art. 1".into(),
+            title: "t".into(),
+            lead_in: "All citizens shall have the right—".into(),
+            text: "(e) to reside".into(),
+            status: None,
+            notes_in_force: vec![],
+            notes_pending: vec![],
+            source_url: "u".into(),
+            page: None,
+        };
+        assert_eq!(
+            official_words(&x),
+            "All citizens shall have the right— (e) to reside"
+        );
+        x.status = Some("Not in force: omitted in 1978.".into());
+        assert_eq!(official_words(&x), "Not in force: omitted in 1978.");
     }
 
     #[test]
@@ -1165,6 +1582,7 @@ mod tests {
             out(Status::Answered, item("s", &[&e.n.to_string()]), vec![]),
             &sent,
             &idx,
+            &links,
             &sources,
             None,
             &Mode::Flat,
@@ -1235,6 +1653,7 @@ mod tests {
             o,
             &r.sent,
             &idx,
+            &links,
             &sources,
             Some(&hit("coverage/rent", 0.95)),
             &Mode::Flat,
@@ -1392,7 +1811,7 @@ mod tests {
             item("s", &["1"]),
             vec![item("kept", &["1"]), item("gone", &["2"])],
         );
-        let a = enforce(o, &r.sent, &idx, &sources, None, &Mode::Flat);
+        let a = enforce(o, &r.sent, &idx, &links, &sources, None, &Mode::Flat);
         assert_eq!(
             a.rules.iter().map(|x| x.text.as_str()).collect::<Vec<_>>(),
             ["kept"]
@@ -1612,10 +2031,32 @@ mod tests {
             .expect("22(1) sent")
             .n
             .to_string();
-        assert!(
-            a.summary.as_ref().unwrap().evidence.contains(&n)
-                || a.rules.iter().any(|r| r.evidence.contains(&n))
-        );
+        // 22(1) is shown, in an item or (stated without 22(2)) as official words in the arrest bundle;
+        // either way the 24-hour rule 22(2) is shown with it.
+        let in_items = a
+            .summary
+            .iter()
+            .chain(&a.rules)
+            .chain(&a.next_step)
+            .any(|i| i.evidence.contains(&n));
+        let bundled = |label: &str| {
+            a.bundles
+                .iter()
+                .any(|b| b.rules.iter().any(|r| r.label == label))
+        };
+        assert!(in_items || bundled("Art. 22(1)"), "{a:#?}");
+        let two = sent
+            .iter()
+            .find(|e| e.addr == "coi/art22/cl2")
+            .map(|e| e.n.to_string());
+        let two_in_items = two.as_ref().is_some_and(|t| {
+            a.summary
+                .iter()
+                .chain(&a.rules)
+                .chain(&a.next_step)
+                .any(|i| i.evidence.contains(t))
+        });
+        assert!(two_in_items || bundled("Art. 22(2)"), "{a:#?}");
     }
 
     #[tokio::test]

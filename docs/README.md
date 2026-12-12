@@ -19,6 +19,7 @@
 | [Task 8 review](reviews/2026-12-10-codex-task8-review.md) | Codex's review of the eval code, frozen scope and drafted questions | AGREE after 3 rounds |
 | [Task 8 dev-loop review](reviews/2026-12-11-codex-task8-devloop-review.md) | Codex's review of the dev tuning, the model comparison and the release gate | AGREE |
 | [Task 8 dev run 5 review](reviews/2026-12-11-codex-task8-devloop-run5-review.md) | Codex's review of Expanded-only `ask`, scope and companion links, and dev run 5 | AGREE after 3 rounds; v1.0 blocked (3 critical) |
+| [Rule bundles review](reviews/2026-12-12-codex-rule-bundles-review.md) | Codex's review of the rule-bundles design, its implementation and dev run 6 | design AGREE after 3 rounds, code after 2; v1.0 blocked (1 critical: d13) |
 
 ## Release map
 

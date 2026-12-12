@@ -371,6 +371,10 @@ mod tests {
         assert!(html.contains("This tool gives legal information, not legal advice, and can be wrong. It covers only the Constitution of India for now. For help with a real problem, contact free legal aid (below) or a lawyer."));
         assert!(html.contains(r#"aria-live="polite""#));
         assert!(html.contains(r#"<label for="question""#));
+        // Bundles: the page's headings match the CLI and the eval sheet.
+        for s in [crate::answer::BUNDLES_HEADING, crate::answer::LIMITS_LABEL] {
+            assert!(html.contains(&format!("\"{s}\"")), "{s}");
+        }
         // Model output reaches the page only through textContent.
         assert!(
             !html.contains("innerHTML")
