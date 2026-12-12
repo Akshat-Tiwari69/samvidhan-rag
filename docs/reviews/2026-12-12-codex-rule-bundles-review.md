@@ -51,7 +51,20 @@ Codex reviewed the [rule-bundles design](../superpowers/specs/2026-12-12-rule-bu
 - **Speed:** average time rose for every mode, Alone included (19.7 s), so the slowdown is machine-side.
 - **Not covered by run 6:** the grades were made before the co-rule display fix, which changed only the bundle layout and label text.
 
+## d13 focused replay (after the checkpoint)
+
+The exact d13 prompt was replayed at temperature 0 with no other changes, in four forms:
+- as sent (14 excerpts);
+- with Art. 20(2) only;
+- with Art. 20(1)–(3) only;
+- with an added general instruction: "Read a provision's conditions literally. When its words join two conditions with 'and', it applies only if the facts meet both…".
+
+Every variant says the Constitution bars a second prosecution after an acquittal, "even if new evidence is found". In the earlier paired test on the same prompt, gemma4:12b stayed with the text.
+
+This is a model limit, not a retrieval or prompt gap. A source-only answer needs a way to detect the path, and none exists without fitting the code to the question.
+
+**Owner decision (2026-12-12):** keep v1.0 blocked on d13. Don't switch models.
+
 ## Open
 
-- **d13:** a focused replay. If that fails, a source-only answer or v1.0 stays blocked.
-- **Lock rule** (Codex, run 5): three consecutive full dev runs with zero critical errors. This awaits the owner.
+- **Lock rule** (Codex, run 5): three consecutive full dev runs with zero critical errors. This awaits the owner and applies when v1.0 is reopened.

@@ -705,6 +705,13 @@ pub fn render_table(rows: &[ReportRow]) -> String;
 - Step 7 dev-loop checkpoint 2026-12-11: Codex AGREE ([review](../../reviews/2026-12-11-codex-task8-devloop-review.md)). Four blind-graded dev runs; run 4 critical errors Expanded 4/27, Flat 5/27 (Alone 14/27), down from 6/6 in run 1. Kept: TOP_K 10, budget 4950 at num_ctx 6144, the topic restatement with clipping, the shared "own words" line, the RAG support/exception/coverage rules, and the `chars/4` estimate. Model stays `qwen3.5:9b` (a blind paired test of `gemma4:12b-it-qat` halved critical errors but ran 4–5x slower); fine-tuning is out of v1.0. Configuration stays unlocked until Step 8.
 - Step 7 run-5 checkpoint 2026-12-11: Codex AGREE after 3 rounds ([review](../../reviews/2026-12-11-codex-task8-devloop-run5-review.md)). `ask` is Expanded-only; links gain `kind` (`qualifier`, `scope`, `companion`); 19 Art. 37 scope links and 3 companions (owner-approved). Run 5 critical errors Expanded 3/27 (d06, d10, d13), Flat 5/27, Alone 13/27. v1.0 stays blocked; next steps are the owner's choice among Codex's three recommendations in the review.
 - Step 7 rule-bundles checkpoint 2026-12-12: Codex AGREE (design after 3 rounds, code after 2; [review](../../reviews/2026-12-12-codex-rule-bundles-review.md), [design](../specs/2026-12-12-rule-bundles-design.md)). In Expanded, an item that states a rule without its reviewed required limits (`always_show`, owner-approved: Art. 19 restrictions, Art. 37 scope, the 22(1)–(3) arrest bundle) is replaced by the official words of the rule and its limits. Run 6 critical errors Expanded 1/27 (d13 only), Flat 5/27, Alone 13/27. v1.0 stays blocked on d13.
+- **v1.0 blocked on d13 (owner decision, 2026-12-12).**
+  - **The problem:** `qwen3.5:9b` reads Art. 20(2) ("prosecuted and punished") as barring a retrial after an acquittal.
+  - **What was tried:** the exact prompt, Art. 20(2) alone, Art. 20(1)–(3) alone, and a general "read conditions literally" instruction. None of these changed the answer.
+  - **Why:** it is a model limit, not a retrieval or prompt gap. In the paired test, gemma4:12b stayed with the text.
+  - **Decision:** the owner kept the gate rather than switch models, so Steps 8–11 (lock, held-out, release gate, final commit) wait.
+  - **What may ship in the meantime:** the code as an experimental checkpoint that says v1.0 is blocked and why, if the owner chooses to publish.
+  - **Reopening:** a stronger local or hosted model, or fine-tuning ([deferred](../../reviews/2026-12-11-codex-task8-devloop-review.md)), followed by a fresh dev loop and Codex's lock rule (three consecutive clean full dev runs; awaiting the owner).
 
 ### Task 9: README, fresh clone, GitHub, interview prep
 
