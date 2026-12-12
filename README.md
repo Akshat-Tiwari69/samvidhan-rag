@@ -16,6 +16,10 @@ By default everything runs locally: a Rust server, a local model through Ollama,
 
 > **Legal information, not legal advice. It can be wrong.** In an emergency call **112**. For free legal aid call NALSA on **15100**. For a real problem, contact legal aid or a lawyer.
 
+![A question about joining a peaceful protest. The answer gives the right to assemble under Art. 19(1)(b) with its limit, Art. 19(3), in official words. An exception's source is opened to show the official text, its amendment note and page. The page ends with the free legal aid helpline 15100 and the emergency number 112.](docs/demo.gif)
+
+*The protest question, from the web page (screenshots of a live run, at about 30 s per answer).*
+
 ## Results so far (dev run 6, not held-out)
 
 The same model (qwen3.5:9b) answered the same 27 dev questions in three modes:

@@ -15,6 +15,7 @@ Codex worked read-only through direct `codex-companion` calls. The outcome was A
 | 2 | DISAGREE, 4 points: <br>"cite the clauses they rest on" overstated; the limits check triggers on citations, not wording; the routing breakdown; "always shown" for the help directory; the reindex rule | All adopted |
 | 3 | DISAGREE: the 4 routed questions are 3 rent and 1 domestic violence, not "rent, divorce, consumer" | Fixed |
 | 4 | AGREE | — |
+| 5 | Step 2 (demo GIF): the alt text and caption checked against the live run's page text. AGREE | — |
 
 ## Fresh-clone check (plan Step 3)
 

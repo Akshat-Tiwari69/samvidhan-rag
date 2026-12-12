@@ -731,7 +731,9 @@ pub fn render_table(rows: &[ReportRow]) -> String;
   8. The roadmap.
   The claims must match the measured results.
   - **Done 2026-12-12:** Codex AGREE after 4 rounds ([review](../../reviews/2026-12-12-codex-readme-review.md)). It shows dev run 6, not a held-out table, because v1.0 is blocked on d13; the held-out table replaces it after the lock. The fresh-clone check (Step 3) passed, with the `ollama pull` lines skipped because the models were installed.
-- [ ] **Step 2:** Record `docs/demo.gif`. Either the owner records it, or Claude does with the browser GIF tool.
+- [x] **Step 2:** Record `docs/demo.gif`.
+  - **Done 2026-12-12:** 8 screenshots of a live protest-question run in the built-in browser (800×640), joined with the already-installed ffmpeg. Claude in Chrome was not connected, so its GIF tool was not used.
+  - **The run shows:** Art. 19(1)(b) with Art. 19(3) in official words, one exception's source opened, then the 15100 and 112 helplines. 713 KB, 24 s. Either the owner records it, or Claude does with the browser GIF tool.
 - [ ] **Step 3:** Fresh-clone check in a temp folder on Windows, following the README exactly. Fix anything that breaks.
 - [ ] **Step 4:** Commit with the message `docs: README, demo, results`.
 - [ ] **Step 5 (ask the owner):** `gh repo create samvidhan-rag --public --source . --push`.
